@@ -1535,7 +1535,7 @@ def build_research_report_md(truth_obj: TruthObject, narrative: dict | None = No
                 "|---:|:---|:---|:---|:---|"]
         for i, c in enumerate(m.validated + m.ar_claims, 1):
             ref = _evidence_label(c.get("evidence_ref"))
-            out.append(f"| {i} | {_md_cell(c.get('section'))} | {_md_cell(c.get('claim'))} | "
+            out.append(f"| {i} | {_md_cell(_sect(c))} | {_md_cell(c.get('claim'))} | "
                        f"{_md_cell(ref)} | {_md_cell(c.get('reasoning'))} |")
         out.append("")
     if m.rejected and m.include_rejected:
@@ -1543,7 +1543,7 @@ def build_research_report_md(truth_obj: TruthObject, narrative: dict | None = No
                 "*Rejected claims are excluded from every section of this memo and are listed for audit only.*", "",
                 "| # | Section | Claim | Rejection reasons |", "|---:|:---|:---|:---|"]
         for i, c in enumerate(m.rejected, 1):
-            out.append(f"| {i} | {_md_cell(c.get('section'))} | {_md_cell(c.get('claim'))} | "
+            out.append(f"| {i} | {_md_cell(_sect(c))} | {_md_cell(c.get('claim'))} | "
                        f"{_md_cell('; '.join(map(str, c.get('rejection_reasons') or [])))} |")
         out.append("")
     problems = _verification_notes(m) + m.narrative_issues

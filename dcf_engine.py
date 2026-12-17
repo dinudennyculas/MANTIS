@@ -4354,8 +4354,12 @@ def _fcff_context(company: CompanyFinancials, a: DCFAssumptions) -> dict:
     vbs = resolve_valuation_balance_sheet(company)
     fy_revenue = float(last["revenue"])
     base_revenue, base_margin_v3, _ttm = _projection_base(company, a)
-    raw_capital = float(last["total_equity"] + last["total_debt"] + last["lease_liabilities"]
-                        - last["cash_and_equivalents"]) - float(a.non_operating_investments_cr)
+    if vbs["anchor"] == "interim":
+        raw_capital = float(vbs["equity_cr"] + vbs["total_debt_cr"] + vbs["lease_liabilities_cr"]
+                            + vbs["minority_interest_cr"] - vbs["cash_cr"] - vbs["investments_cr"])
+    else:
+        raw_capital = float(last["total_equity"] + last["total_debt"] + last["lease_liabilities"]
+                            - last["cash_and_equivalents"]) - float(a.non_operating_investments_cr)
     accretion_years, interim_dividends = compute_accretion_params(company, a)
     minority = float(resolve_minority_interest(company, a, vbs)["value_cr"])
     return {
