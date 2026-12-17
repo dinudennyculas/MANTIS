@@ -1,0 +1,10 @@
+[theme]
+base = "dark"
+backgroundColor = "#09090B"
+secondaryBackgroundColor = "#131316"
+textColor = "#F4F4F5"
+primaryColor = "#EF4444"
+borderColor = "#232329"
+font = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "'Cormorant Garamond':https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap, serif"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap, monospace"
