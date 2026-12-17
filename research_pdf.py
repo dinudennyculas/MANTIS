@@ -1297,14 +1297,14 @@ def _page_ledger(m: _Model, st: dict[str, ParagraphStyle]) -> list[Any]:
     if _claims_checked(m):
         # Extract rows are always shown; numeric claims fill the remaining slots
         shown = m.validated[:max(10 - len(m.ar_claims), 0)] + m.ar_claims
-        rows = [[str(i), _sect(c), _txt(c.get("claim")), _evidence_label(c.get("evidence_ref")),
+        rows = [[str(i), _sect(c).title(), _txt(c.get("claim")), _evidence_label(c.get("evidence_ref")),
                  _txt(c.get("reasoning"))] for i, c in enumerate(shown, 1)]
         note = (f"Showing {len(shown)} of {_claims_checked(m)} accepted claims; the Markdown memo lists all."
                 if _claims_checked(m) > len(shown) else "")
         items += _rl_table(_Table("Accepted claims and reasoning", ["#", "Section", "Claim", "Evidence", "Reasoning"],
                                   rows, [0.3, 1.1, 2.9, 1.7, 2.2], ["l", "l", "l", "l", "l"], note=note), FRAME_W, st)
     if m.rejected and m.include_rejected:
-        rows = [[str(i), _sect(c), _txt(c.get("claim")),
+        rows = [[str(i), _sect(c).title(), _txt(c.get("claim")),
                  _txt("; ".join(map(str, c.get("rejection_reasons") or [])))]
                 for i, c in enumerate(m.rejected[:5], 1)]
         note = ("Rejected claims are excluded from every section of this report and are listed for audit only."
@@ -1535,7 +1535,7 @@ def build_research_report_md(truth_obj: TruthObject, narrative: dict | None = No
                 "|---:|:---|:---|:---|:---|"]
         for i, c in enumerate(m.validated + m.ar_claims, 1):
             ref = _evidence_label(c.get("evidence_ref"))
-            out.append(f"| {i} | {_md_cell(_sect(c))} | {_md_cell(c.get('claim'))} | "
+            out.append(f"| {i} | {_md_cell(_sect(c).title())} | {_md_cell(c.get('claim'))} | "
                        f"{_md_cell(ref)} | {_md_cell(c.get('reasoning'))} |")
         out.append("")
     if m.rejected and m.include_rejected:
@@ -1543,7 +1543,7 @@ def build_research_report_md(truth_obj: TruthObject, narrative: dict | None = No
                 "*Rejected claims are excluded from every section of this memo and are listed for audit only.*", "",
                 "| # | Section | Claim | Rejection reasons |", "|---:|:---|:---|:---|"]
         for i, c in enumerate(m.rejected, 1):
-            out.append(f"| {i} | {_md_cell(_sect(c))} | {_md_cell(c.get('claim'))} | "
+            out.append(f"| {i} | {_md_cell(_sect(c).title())} | {_md_cell(c.get('claim'))} | "
                        f"{_md_cell('; '.join(map(str, c.get('rejection_reasons') or [])))} |")
         out.append("")
     problems = _verification_notes(m) + m.narrative_issues
