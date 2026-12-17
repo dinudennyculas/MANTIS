@@ -9,7 +9,7 @@
 
 MANTIS is a zero-AI financial engineering and forensic valuation workbench built for NSE and BSE listed companies. It ingests consolidated Screener.in Excel exports or Yahoo Finance feeds, routes each business to the appropriate valuation framework, runs 28 automated accounting and governance checks, and exports a synced institutional pack where every number across the web terminal, live-formula Excel model, one-page IC tear sheet, and six-page equity research PDF reconciles through a single hash-locked `TruthObject`.
 
-**[Launch Live Terminal](https://YOUR-STREAMLIT-URL.streamlit.app)** | Built-in offline samples (`Conglomerate`, `Private Bank`, `Cyclical Metals`) let you test every workflow in one click without uploading a file.
+**[Launch Live Terminal](https://mantis-research.streamlit.app/)** | Built-in offline samples (`Conglomerate`, `Private Bank`, `Cyclical Metals`) let you test every workflow in one click without uploading a file.
 
 ---
 

@@ -278,7 +278,7 @@ def write_sotp_sheet(workbook, sotp_result: dict, *, company_name: str, ticker: 
     # ---- header block ------------------------------------------------------ #
     ws.merge_range(f"A1:{_LAST_COL}1", title, fm.get(bold=True, size=14, color=_NAVY))
     ws.set_row(0, 24)
-    ws.merge_range(f"A2:{_LAST_COL}2", f"MANTIS v{MANTIS_VERSION}", fm.get(bold=True, color=_GREY))
+    ws.merge_range(f"A2:{_LAST_COL}2", f"MANTIS v{MANTIS_VERSION}" if str(MANTIS_VERSION)[:1].isdigit() else "MANTIS", fm.get(bold=True, color=_GREY))
     label("A3", "Truth Hash", bold=True)
     ws.merge_range("B3:D3", _clean(truth_hash) or "n/a", fm.get(align="left"))
     label("A4", "Valuation Date", bold=True)
@@ -609,7 +609,7 @@ def write_sotp_sheet(workbook, sotp_result: dict, *, company_name: str, ticker: 
     ws.set_margins(left=0.4, right=0.4, top=0.5, bottom=0.6)
     ws.print_area(f"A1:{_LAST_COL}{last_row}")
     ws.repeat_rows(0, 1)
-    ws.set_footer(f"&L&8MANTIS v{MANTIS_VERSION} SOTP&R&8Page &P of &N")
+    ws.set_footer(f"&L&8{f'MANTIS v{MANTIS_VERSION}' if str(MANTIS_VERSION)[:1].isdigit() else 'MANTIS'} SOTP&R&8Page &P of &N")
 
     return {
         "sheet_name": sheet_name,

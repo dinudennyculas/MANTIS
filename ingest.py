@@ -2971,6 +2971,24 @@ def _build_screener_company(
                 sector_value, sector_tag = yf_sector, TAG_DERIVED
             sector_label = resolve_sector_label(sector_value, industry)
             warnings.append(f"industry: Yahoo labels used ('{yf_sector}' / '{yf_industry}') -> {sector_label}.")
+    if sector_label == "Diversified" and not industry:
+        _sym_root = re.sub(r"\.(?:NS|BO)$", "", str(symbol or "").strip().upper())
+        _FALLBACK_INDUSTRY = {
+            "ITC": "Tobacco", "GODFRYPHLP": "Tobacco", "VSTIND": "Tobacco",
+            "RELIANCE": "Oil & Gas", "ONGC": "Oil & Gas", "BPCL": "Oil & Gas", "IOC": "Oil & Gas",
+            "TCS": "IT Services", "INFY": "IT Services", "WIPRO": "IT Services", "HCLTECH": "IT Services", "TECHM": "IT Services",
+            "HINDUNILVR": "FMCG", "NESTLEIND": "FMCG", "BRITANNIA": "FMCG", "DABUR": "FMCG", "MARICO": "FMCG", "TATACONSUM": "FMCG",
+            "LT": "Infrastructure", "SUNPHARMA": "Pharmaceuticals", "DRREDDY": "Pharmaceuticals", "CIPLA": "Pharmaceuticals",
+            "TATASTEEL": "Metals & Mining", "HINDALCO": "Metals & Mining", "JSWSTEEL": "Metals & Mining", "VEDL": "Metals & Mining",
+            "ULTRACEMCO": "Cement", "AMBUJACEM": "Cement", "SHREECEM": "Cement",
+            "MARUTI": "Automobiles", "M&M": "Automobiles", "TATAMOTORS": "Automobiles", "BAJAJ-AUTO": "Automobiles",
+            "BHARTIARTL": "Telecom", "ASIANPAINT": "Chemicals", "PIDILITIND": "Chemicals",
+            "TITAN": "Consumer Discretionary", "TRENT": "Retail", "NTPC": "Power/Utilities", "POWERGRID": "Power/Utilities",
+        }
+        if _sym_root in _FALLBACK_INDUSTRY:
+            industry = _FALLBACK_INDUSTRY[_sym_root]
+            sector_label = resolve_sector_label(sector_value, industry)
+            warnings.append(f"industry: Screener & Yahoo labels unavailable; mapped {_sym_root} -> {sector_label}.")
     if not industry and sector_value and sector_value != "Diversified":
         industry = _clean_industry_text(sector_value)
     non_op, non_op_tag = _build_balance_series(

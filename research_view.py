@@ -1136,7 +1136,7 @@ def _section_evidence(view: _View) -> None:
                            key=f"r_dl_snapshot_{view.truth.truth_hash}")
 def _render_footer(view: _View) -> None:
     _html(f'<div class="r-foot"><p>{_esc(ut.EDUCATIONAL_FOOTER)}</p>'
-          f'<p>MANTIS v{_esc(view.truth.mantis_version)}, engineered by Dinu Denny Culas. '
+          f'<p>MANTIS{f" v{_esc(view.truth.mantis_version)}" if str(view.truth.mantis_version)[:1].isdigit() else ""}, engineered by Dinu Denny Culas. '
           f'Locked as {_esc(view.truth.truth_hash)} on {_esc(_date(view.d["valuation_date"]))}.</p></div>')
 
 

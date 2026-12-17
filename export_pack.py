@@ -230,7 +230,7 @@ def _readme_bytes(truth_obj: Any, verification: dict,
                   warnings: list[str], files: list[str]) -> bytes:
     meta = truth_obj.company_meta
     lines = [
-        f"MANTIS v{truth_object.MANTIS_VERSION} Institutional IC Pack",
+        f"MANTIS{f' v{truth_object.MANTIS_VERSION}' if str(truth_object.MANTIS_VERSION)[:1].isdigit() else ''} Institutional IC Pack",
         "Engineered by Dinu Denny Culas",
         "",
         f"Company        : {meta.get('name')} ({meta.get('ticker')})",
@@ -287,6 +287,12 @@ def build_ic_pack_zip(
         ICPackError: an artifact could not be produced.
     """
     warnings = _check_consistency(company, assumptions, result, truth_obj, sotp_result)
+    if narrative is None:
+        try:
+            import research_narrative as _rn
+            narrative = _rn.generate_research_narrative(truth_obj)
+        except Exception:  # noqa: BLE001 - fall back cleanly if unavailable
+            narrative = None
     verification = _resolve_verification(truth_obj, verification, narrative)
     truth_hash, badge = truth_obj.truth_hash, str(verification["badge"])
     warnings = list(verification.get("warnings") or []) + warnings

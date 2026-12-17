@@ -3154,7 +3154,8 @@ def _beta_precision_check(company: CompanyFinancials) -> dict:
         return _check(name, "PASS", f"Not applicable: beta source is '{getattr(company, 'beta_source', 'unknown')}'.", rule)
     se, r2 = prec["std_error"], prec["r_squared"]
     bad = (math.isfinite(se) and se > GOV_BETA_SE) or (math.isfinite(r2) and r2 < GOV_BETA_R2)
-    detail = (f"Regression vs {prec['benchmark'] or 'index'}: SE {se:.3f} (limit {GOV_BETA_SE:.2f}), R\u00b2 {r2:.2f} "
+    _bm_label = {"^CRSLDX": "Nifty 500", "^NSEI": "Nifty 50"}.get(str(prec.get("benchmark") or ""), prec.get("benchmark") or "index")
+    detail = (f"Regression vs {_bm_label}: SE {se:.3f} (limit {GOV_BETA_SE:.2f}), R\u00b2 {r2:.2f} "
               f"(floor {GOV_BETA_R2:.2f}), {prec['n_obs']} observations.") if (math.isfinite(se) or math.isfinite(r2)) \
         else "Regression precision statistics were not recorded."
     return _check(name, "WARN" if bad else "PASS", detail, rule)
@@ -5820,7 +5821,7 @@ def build_assumption_audit_notes(company: CompanyFinancials, assumptions: DCFAss
         ci = wb.get("beta_ci_95")
         notes.append(_audit_note(
             "Beta", f"{beta_used:.2f}",
-            f"Two-year weekly regression of the stock against {diag.get('benchmark_ticker') or '^NSEI'} gives a raw "
+            f"Two-year weekly regression of the stock against {({'^CRSLDX': 'Nifty 500', '^NSEI': 'Nifty 50'}).get(str(diag.get('benchmark_ticker') or '^NSEI'), diag.get('benchmark_ticker') or 'Nifty 50')} gives a raw "
             f"beta of {float(diag.get('raw_regression_beta', diag.get('beta', beta_used))):.2f}; the Blume-adjusted "
             f"beta (2/3 x raw + 1/3) over {n_obs} observations has R-squared "
             f"{_fmt_pct(float(r2), 0) if isinstance(r2, float) else 'not recorded'}, standard error "

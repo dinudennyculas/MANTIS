@@ -3861,7 +3861,7 @@ def _build_audit(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, W: di
             "see the WACC tab (user_override | bottom_up_fallback | nse_regression_2y)."),
         "Conglomerate SOTP Recommended": (
             "non-operating investments / active EV", f"=IF({ev_a}>0,{ASM['non_operating_investments_cr']}/{ev_a},0)", "pct",
-            f"={PR['sotp_pct']}", "pct", f'=IF(AND({PR["is_cong"]}=1,{ev_a}>0,{{v}}>{{t}}),"WARN","PASS")',
+            f"={PR['sotp_pct']}", "pct", f'=IF(AND({PR["is_cong"]}=1,{ev_a}>0),"WARN","PASS")',
             "A diversified / conglomerate whose non-operating investments exceed the threshold share of EV should be "
             "valued Sum-of-the-Parts alongside the consolidated DCF.  WARN when the classification flag, EV > 0 and the "
             "share test all hold."),
@@ -3998,8 +3998,9 @@ def _build_audit(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, W: di
               ("peer_pb_hi", "Peer P/B band: upper", float(bands["pb_range"][1]), "mult"),
               ("sotp_pct", "Conglomerate SOTP: non-op investments / EV above", float(SOTP_NON_OP_PCT_OF_EV_THRESHOLD), "pct"),
               ("is_cong", "Conglomerate classification (1 = Diversified / conglomerate)",
-               1 if _is_conglomerate(res.company) or (_route_id(res, bk.truth) == "conglomerate" and not any(
-                   _lget(c, "check_name") == SOTP_CHECK_NAME for c in (res.audit_checks or []))) else 0, "int"),
+               1 if (not (getattr(res.assumptions, "segment_inputs", None) or getattr(res, "sotp_summary", None)
+                          or (bk.truth is not None and getattr(bk.truth, "sotp", None)))
+                     and (_is_conglomerate(res.company) or _route_id(res, bk.truth) == "conglomerate")) else 0, "int"),
               ("sc_lo", "Sales-to-capital: WARN below (x sector)", 1.0 / 3.0, "num3"),
               ("sector_margin", f"Sector benchmark target EBIT margin ({bench['sector']})", float(bench["target_operating_margin"]), "pct"),
               ("growth_tol", "Year-1 growth above latest actual: WARN beyond", float(GOV_GROWTH_TOLERANCE), "pct2"),

@@ -779,7 +779,11 @@ def _valuation_framing(d: dict, ar: dict) -> str:
 
     notes: list[str] = []
     if val.get("macro_as_of"):
-        source = f" from {display_text(val['macro_source'])}" if val.get("macro_source") else ""
+        raw_src = str(val.get("macro_source") or "").strip()
+        if raw_src.lower() in ("pinned", "pinned_defaults", "pinned_table"):
+            source = " from the pinned Damodaran macro table"
+        else:
+            source = f" from {display_text(raw_src)}" if raw_src else ""
         notes.append(_sentence(f"Macro inputs are dated {val['macro_as_of']}{source}"))
     if a.get("caller_mismatches"):
         notes.append("The engine used values that differ from the supplied ones for: "
