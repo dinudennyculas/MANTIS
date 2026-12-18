@@ -1726,6 +1726,12 @@ def build_default_assumptions(company: CompanyFinancials, model: str | None = No
         lineage[name] = TAG_ENGINE
     lineage.update(ttm_lineage)
     pinned = _parse_valuation_date(valuation_date).isoformat() if valuation_date is not None else None
+    _sm = get_sector_multiples(_sector_label(company))
+    _eb = _sm.get("ev_ebitda_range") if _sm.get("ev_ebitda_applicable", True) else None
+    if _eb and len(_eb) == 2 and all(math.isfinite(float(x)) and float(x) > 0 for x in _eb):
+        default_exit_mult = round(0.5 * (float(_eb[0]) + float(_eb[1])), 2)
+    else:
+        default_exit_mult = 12.0
 
     built = DCFAssumptions(
         forecast_years=10,
@@ -1746,7 +1752,7 @@ def build_default_assumptions(company: CompanyFinancials, model: str | None = No
         initial_tax_rate=initial_tax,
         mid_year_convention=True,
         terminal_method="gordon",
-        exit_ev_ebitda_multiple=12.0,
+        exit_ev_ebitda_multiple=default_exit_mult,
         employee_option_value_cr=0.0,
         model_override=None,
         terminal_roe=None,
@@ -1762,7 +1768,7 @@ def build_default_assumptions(company: CompanyFinancials, model: str | None = No
         valuation_date=pinned,
         use_ttm_anchor=auto_ttm,
         ttm_shock_auto_triggered=auto_ttm,
-        ttm_shock_bps=float(regime["bps"]) if auto_ttm else 0.0,
+        ttm_shock_bps=float(regime["bps"]) if (regime["available"] and math.isfinite(float(regime["bps"]))) else 0.0,
         lineage_notes=lineage_notes,
     )
     if pinned is not None:
@@ -3138,8 +3144,11 @@ def _macro_freshness_check(a: DCFAssumptions) -> dict:
         s, d = "WARN", (f"The macro table is {age} days old at the valuation date (> {GOV_MACRO_STALE_DAYS}) and the "
                         "10Y G-Sec yield was not overridden: Rf / ERP may be stale.")
     else:
+        _sl = {"partial_live": "live market / Damodaran macro sync",
+               "live": "live market & Damodaran sync",
+               "pinned": "pinned Damodaran macro table"}.get(str(a.macro_source), str(a.macro_source))
         s, d = "PASS", (f"Macro table age {age} days (limit {GOV_MACRO_STALE_DAYS})"
-                        + (f"; macro source {a.macro_source} dated {a.macro_as_of_date.isoformat()}" if live else "")
+                        + (f"; macro source {_sl} dated {a.macro_as_of_date.isoformat()}" if live else "")
                         + ("; the 10Y G-Sec yield is analyst-overridden." if overridden else "."))
     return _check("Macro Input Freshness", s, d,
                   "Risk-free rate and ERP move with the market; a stale snapshot silently mis-prices the discount rate.")
@@ -3253,6 +3262,15 @@ def _v30_governance_checks(company: CompanyFinancials, a: DCFAssumptions, w: dic
         s, d = "PASS", "No separately reported lease liability to double count."
     checks.append(_check("Lease Double-Count Check", s, d,
                          "Debt and Ind AS 116 leases are deducted separately; a lease sitting in both double-counts."))
+    up_fcff = float(br.get("upside_pct", _NAN))
+    if math.isfinite(up_fcff) and abs(up_fcff) > 0.25:
+        s_div, d_div = "WARN", (f"Intrinsic value diverges {up_fcff:+.1%} from market price (> 25% threshold): review WACC, "
+                                "normalized margin / cycle anchor, Year-1 growth, and net debt / leverage sensitivity.")
+    else:
+        s_div, d_div = "PASS", (f"Intrinsic value is within 25% of market price ({up_fcff:+.1%})."
+                                if math.isfinite(up_fcff) else "Market price unavailable for divergence check.")
+    checks.append(_check("Market price divergence", s_div, d_div,
+                         "Large divergence (> 25%) on a liquid stock warrants reviewing discount rate, cycle-margin anchor, and leverage."))
     return checks
 
 
@@ -4722,9 +4740,15 @@ def compute_reverse_dcf(company: CompanyFinancials, assumptions: DCFAssumptions,
         def roic_curve(x: Any) -> np.ndarray:
             return _fcff_price_vector(ctx, a.initial_rev_growth, ctx["target_margin"], ctx["s2c"], wacc0,
                                       terminal_roic=np.asarray(x, dtype=float)) - current
+
+        def margin_curve(x: Any) -> np.ndarray:
+            return _fcff_price_vector(ctx, a.initial_rev_growth, np.asarray(x, dtype=float), ctx["s2c"], wacc0) - current
+
+        result["model_target_ebit_margin"] = float(ctx["target_margin"])
         lo_w = a.terminal_growth + MC_WACC_SPREAD_FLOOR
         extra = {"implied_wacc": (wacc_curve, (lo_w, 0.40), wacc0),
                  "implied_equity_irr": (irr_curve, (max(lo_w, 0.02), 0.50), ke0),
+                 "implied_target_ebit_margin": (margin_curve, (0.01, 0.70), float(ctx["target_margin"])),
                  "implied_terminal_roic": (roic_curve, (0.01, 1.0), roic_model)}
     result["driver_name"], result["model_value"] = driver, model_value
     if not (math.isfinite(current) and current > 0):
@@ -4778,6 +4802,20 @@ def compute_reverse_dcf(company: CompanyFinancials, assumptions: DCFAssumptions,
         sol = _solve_driver(fn, blo, bhi, mval, current)
         result[key] = sol["value"]
         result["solved"][key] = {k: sol[k] for k in ("converged", "iterations", "bracketed")}
+    if not primary["bracketed"] and driver == "initial_revenue_growth":
+        _inc = float(ctx["target_margin"]) * (1.0 - float(ctx["tax_marg"])) * float(ctx["s2c"])
+        _parts = ([f"Incremental ROIC {_inc:.1%} < WACC {wacc0:.1%}; higher growth reduces value, "
+                   f"so Year-1 growth alone cannot reach INR {current:,.2f}."]
+                  if math.isfinite(_inc) and _inc < wacc0 else [result["interpretation"]])
+        _alt = []
+        _mi, _wi = result.get("implied_target_ebit_margin"), result.get("implied_wacc")
+        if _mi is not None and math.isfinite(float(_mi)):
+            _alt.append(f"market-implied target EBIT margin is {float(_mi):.2%} (vs model {float(ctx['target_margin']):.2%})")
+        if _wi is not None and math.isfinite(float(_wi)):
+            _alt.append(f"implied WACC is {float(_wi):.2%} (vs model {wacc0:.2%})")
+        if _alt:
+            _parts.append("Alternative single-driver equivalents: " + "; ".join(_alt) + ".")
+        result["interpretation"] = " ".join(_parts)
     return result
 
 
@@ -6134,7 +6172,7 @@ def build_assumption_audit_notes(company: CompanyFinancials, assumptions: DCFAss
     stale = age > GOV_MACRO_STALE_DAYS and not user_set("india_10y_gsec")
     notes.append(_audit_note(
         "Macro Inputs (Rf / ERP)", f"Rf {_fmt_pct(float(wb['rf']), 2)} / ERP {_fmt_pct(float(wb['erp_india']), 2)}",
-        f"The macro table is dated {a.macro_as_of_date.isoformat()} ({a.macro_source}), {age} days before the valuation date "
+        f"The macro table is dated {a.macro_as_of_date.isoformat()} ({'live market / Damodaran macro sync' if a.macro_source == 'partial_live' else a.macro_source}), {age} days before the valuation date "
         f"(freshness limit {GOV_MACRO_STALE_DAYS} days); clean Rf {_fmt_pct(float(wb['rf']), 2)} after the sovereign "
         f"spread, total India ERP {_fmt_pct(float(wb['erp_india']), 2)}.",
         "MEDIUM" if stale else "LOW",

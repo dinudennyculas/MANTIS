@@ -3926,6 +3926,10 @@ def _build_audit(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, W: di
               f'=IF({y1_fcff}>0,{H.last("div")}/{y1_fcff},"n/a")', "pct", f"={DDM_PAYOUT_FLAG!r}", "pct",
               f'=IF({H.last("div")}<=0,"PASS",IF({y1_fcff}<=0,"WARN",IF({{v}}>={{t}},"WARN","PASS")))',
               "WARN when dividends reach the payout flag or Year-1 FCFF does not cover them.")
+    live_spec("Market price divergence", "absolute gap between intrinsic value and market price",
+              f'=IF({ASM["current_price"]}>0,ABS({px_a}/{ASM["current_price"]}-1),"n/a")', "pct", "=0.25", "pct",
+              '=IF(NOT(ISNUMBER({v})),"PASS",IF({v}>{t},"WARN","PASS"))',
+              "WARN when intrinsic value diverges more than 25% from market price: review WACC, cycle margin, growth, and leverage.")
 
     for i, chk in enumerate(checks):
         name = str(chk["check_name"])

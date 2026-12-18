@@ -437,7 +437,7 @@ def _year_label(value: Any) -> str:
     return _txt(value, "")
 
 
-def _seam_rows(df: Any) -> list[tuple[str, float | None, float | None]]:
+def _seam_rows(df: Any, *, lender_mode: bool = False) -> list[tuple[str, float | None, float | None]]:
     """(label, bar_metric, line_metric) rows from a DataFrame-like; tolerant of None, empty or odd frames."""
     if df is None:
         return []
@@ -449,14 +449,26 @@ def _seam_rows(df: Any) -> list[tuple[str, float | None, float | None]]:
     if count == 0:
         return []
     years = list(df["year"]) if "year" in columns else list(df.index)
-    is_er = ("bv_end" in columns or "bv_start" in columns) and ("roe" in columns)
+    is_er = lender_mode or (("bv_end" in columns or "bv_start" in columns) and ("roe" in columns))
     if is_er:
-        bar_col = "bv_end" if "bv_end" in columns else "bv_start"
-        bars = list(df[bar_col])
-        lines = list(df["roe"])
+        bar_col = next((c for c in ("bv_end", "bv_start", "total_equity") if c in columns), None)
+        bars = list(df[bar_col]) if bar_col else [None] * count
+        if "roe" in columns:
+            lines = list(df["roe"])
+        elif "net_income" in columns and "total_equity" in columns:
+            lines = [(_num(ni) / _num(eq)) if (_num(ni) is not None and (_num(eq) or 0.0) > 0.0) else None
+                     for ni, eq in zip(df["net_income"], df["total_equity"])]
+        else:
+            lines = [None] * count
     else:
         bars = list(df["revenue"]) if "revenue" in columns else [None] * count
-        lines = list(df["ebit_margin"]) if "ebit_margin" in columns else [None] * count
+        if "ebit_margin" in columns:
+            lines = list(df["ebit_margin"])
+        elif "ebit" in columns and "revenue" in columns:
+            lines = [(_num(eb) / _num(rv)) if (_num(eb) is not None and (_num(rv) or 0.0) > 0.0) else None
+                     for eb, rv in zip(df["ebit"], df["revenue"])]
+        else:
+            lines = [None] * count
     rows = []
     for year, b_val, l_val in zip(years, bars, lines):
         b_n, l_n = _num(b_val), _num(l_val)
@@ -471,9 +483,11 @@ def render_hist_forecast_seam_png(hist_df: Any, proj_df: Any, *, company_name: s
                                   dpi: int = 220) -> bytes:
     """Revenue bars with an EBIT margin line (or Book Equity bars with ROE line on Excess Return)."""
     dpi = _clamp_dpi(dpi, 220)
-    proj_cols = set(getattr(proj_df, "columns", ()) or ())
+    _rc = getattr(proj_df, "columns", None)
+    proj_cols = set(list(_rc)) if _rc is not None else set()
     lender_mode = ("bv_end" in proj_cols or "bv_start" in proj_cols) and ("roe" in proj_cols)
-    hist, proj = _seam_rows(hist_df), _seam_rows(proj_df)
+    hist = _seam_rows(hist_df, lender_mode=lender_mode)
+    proj = _seam_rows(proj_df, lender_mode=lender_mode)
     rows = hist + proj
     n_hist, n_proj, n = len(hist), len(proj), len(hist) + len(proj)
     name = _txt(company_name)

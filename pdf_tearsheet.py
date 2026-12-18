@@ -844,19 +844,23 @@ def _reverse_box(ctx: _Ctx, st: dict[str, ParagraphStyle], width: float) -> Tabl
         t = Table([[[Paragraph("Reverse DCF was not computed for this run.", st["note"])]]], colWidths=[width])
     else:
         name = _RD_DRIVER_LABEL.get(str(rd.get("driver_name")), str(rd.get("driver_name", "driver")).replace("_", " ").capitalize())
-        spread = _f(rd.get("spread_bps"))
+        _drv = str(rd.get("driver_name") or "")
+        _bracketed = bool(((rd.get("solved") or {}).get(_drv) or {}).get("bracketed", rd.get("converged", True)))
+        spread = _f(rd.get("spread_bps")) if _bracketed else None
+        implied_txt = _pct(rd.get("implied_value"), 2) if _bracketed else "N/A"
         spread_txt = "N/A" if spread is None else f"{'+' if spread > 0 else ''}{_fmt_inr(spread, 0)} bps"
         cells = [
             [Paragraph(f"MARKET-IMPLIED {_txt(name).upper()}", st["kpi_l"]), Paragraph("YOUR MODEL", st["kpi_l"]),
              Paragraph("SPREAD", st["kpi_l"])],
-            [Paragraph(_pct(rd.get("implied_value"), 2), st["kpi_v"]), Paragraph(_pct(rd.get("model_value"), 2), st["kpi_v"]),
+            [Paragraph(_txt(implied_txt), st["kpi_v"]), Paragraph(_pct(rd.get("model_value"), 2), st["kpi_v"]),
              Paragraph(_txt(spread_txt), st["kpi_v2"])],
         ]
         top = Table(cells, colWidths=[width * 0.36, width * 0.28, width * 0.36])
         top.setStyle(TableStyle([("LINEAFTER", (0, 0), (-2, -1), 0.4, RULE), ("TOPPADDING", (0, 0), (-1, -1), 2),
                                  ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
         items: list[tuple[str, Any]] = []
-        for key, lab in (("implied_equity_irr", "Equity IRR"), ("implied_rev_growth", "Y1 growth"), ("implied_wacc", "WACC"),
+        for key, lab in (("implied_target_ebit_margin", "Target margin"), ("implied_wacc", "WACC"),
+                         ("implied_equity_irr", "Equity IRR"), ("implied_rev_growth", "Y1 growth"),
                          ("implied_terminal_roic", "Term. ROIC"), ("implied_terminal_roe", "Term. ROE")):
             if _finite(rd.get(key)):
                 items.append((lab, rd.get(key)))
@@ -869,7 +873,7 @@ def _reverse_box(ctx: _Ctx, st: dict[str, ParagraphStyle], width: float) -> Tabl
                                      ("LINEABOVE", (0, 0), (-1, 0), 0.3, RULE)]))
         interp = Paragraph(_txt(rd.get("interpretation", "")), st["box_s"])
         lat = rd.get("latest_actual_growth", res.latest_actual_growth)
-        conv = "" if rd.get("converged") else " (closest value inside the search bounds shown)"
+        conv = "" if rd.get("converged") else (" (outside search bounds)" if not _bracketed else " (closest value inside the search bounds shown)")
         irr_txt = ""
         if _finite(rd.get("implied_equity_irr")):
             irr_txt = f" Implied equity IRR {_pct(rd.get('implied_equity_irr'), 2)} vs model Ke {_pct(ke, 2)}."
@@ -1281,8 +1285,9 @@ def _render(ctx: _Ctx, k: float) -> tuple[bytes, int]:
         story += [_notice_box(notes, st, width), Spacer(1, 4 * k)]
     else:
         story += [Spacer(1, 2 * k)]
+    import re as _re
     _rr = str(res.routing_reason or "")
-    _rr = _rr.replace("sector/industry 'Banking/NBFC / Banking/NBFC'", "sector/industry 'Banking/NBFC'")
+    _rr = _re.sub(r"sector/industry '([^']+) / \1'", r"sector/industry '\1'", _rr, flags=_re.IGNORECASE)
     route_note = (f"Route: {ctx.route_label}. " if ctx.route_label else "") + f"Routing: {_rr}"
     story += [
         two_col, Spacer(1, 6 * k),

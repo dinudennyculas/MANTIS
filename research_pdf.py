@@ -758,7 +758,15 @@ def _football_table(data: dict) -> _Table | None:
     found = list(valuation_ranges(data).items())
     if not found:
         return None
-    rows = [[display_text(name), _price(lo), _price(hi)] for name, (lo, hi) in found[:7]]
+    _val = data.get("valuation") if isinstance(data.get("valuation"), dict) else {}
+    _rt = data.get("sector_route") if isinstance(data.get("sector_route"), dict) else (
+        data.get("route") if isinstance(data.get("route"), dict) else {})
+    _is_er = str(_rt.get("route_id", "")) == "financial_services" or _val.get("model_type") == "excess_return"
+
+    def _mlbl(name: str) -> str:
+        return "Excess Return (Ke / g)" if (name == "gordon_dcf" and _is_er) else display_text(name)
+
+    rows = [[_mlbl(name), _price(lo), _price(hi)] for name, (lo, hi) in found[:7]]
     return _Table("Valuation ranges, INR per share", ["Method", "Low", "High"], rows, [2.6, 1.0, 1.0],
                   ["l", "r", "r"])
 
@@ -1251,7 +1259,8 @@ def _page_cover(m: _Model, st: dict[str, ParagraphStyle], figs: dict[str, bytes 
     left = [Paragraph("EXECUTIVE THESIS", st["h2"]), *_section_block(m, "executive_thesis", st)]
     items.append(_two_columns(left, _key_data_table(m, st, rw), lw, rw, 18.0))
     if cover_key and figs.get(cover_key):
-        title = ("Revenue and EBIT margin, actual and forecast." if cover_key == "seam"
+        title = (("Book equity and ROE, actual and forecast." if m.lender
+                  else "Revenue and EBIT margin, actual and forecast.") if cover_key == "seam"
                  else ("Book equity to equity value (Excess Return bridge)." if m.lender
                        else "Enterprise value to equity value."))
         items += _figure(m, figs[cover_key], title, st, FRAME_W, 225)
