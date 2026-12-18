@@ -3008,6 +3008,8 @@ def _build_screener_company(
         if _sym_root in _FALLBACK_INDUSTRY:
             industry = _FALLBACK_INDUSTRY[_sym_root]
             sector_label = resolve_sector_label(sector_value, industry)
+            if sector_tag == TAG_IMPUTED_DEFAULT and sector_label != "Diversified":
+                sector_value, sector_tag = sector_label, TAG_DERIVED
             warnings.append(f"industry: Screener & Yahoo labels unavailable; mapped {_sym_root} -> {sector_label}.")
         elif any(k in _nm_up for k in (" BANK", "FINSERV", "FINANCE LTD", "NBFC", "HOUSING FIN")):
             industry = "Banking/NBFC"
