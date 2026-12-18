@@ -144,8 +144,9 @@ def _load_sample(sample_id: str) -> None:
 # ---------------------------------------------------------------- Data sources
 def _screener(prefix: str) -> None:
     ticker = st.text_input("NSE/BSE ticker", placeholder="ITC", key=f"{prefix}_tk").strip().upper()
-    sectors = list(dd.INDIA_SECTOR_BETAS)
-    sector = st.selectbox("Sector", sectors, index=sectors.index(dd.DEFAULT_SECTOR), key=f"{prefix}_sec")
+    sectors = ["Auto-detect"] + list(dd.INDIA_SECTOR_BETAS)
+    sector_choice = st.selectbox("Sector", sectors, index=0, key=f"{prefix}_sec")
+    sector = None if sector_choice == "Auto-detect" else sector_choice
     upload = st.file_uploader("Screener.in export (.xlsx), recommended", type=["xlsx"], key=f"{prefix}_xl")
     if ticker:
         st.link_button(f"Open {ticker} on Screener.in", ingest.screener_consolidated_url(ticker))

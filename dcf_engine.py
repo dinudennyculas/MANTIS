@@ -4731,13 +4731,24 @@ def compute_reverse_dcf(company: CompanyFinancials, assumptions: DCFAssumptions,
         result["interpretation"] = "Reverse DCF unavailable: no valid market price."
         return result
 
+    fmt_spec = fmt if isinstance(fmt, str) and fmt else "{:.4f}"
+
+    def _fmt_val(v: Any) -> str:
+        try:
+            fv = float(v)
+            if not math.isfinite(fv):
+                return "n/a"
+            return fmt_spec.format(fv)
+        except (TypeError, ValueError, KeyError):
+            return "n/a"
+
     primary = _solve_driver(curve, lo, hi, model_value, current)
     if not primary["bracketed"]:
         result["implied_value"] = primary["closest"]
         result["spread_bps"] = (result["implied_value"] - model_value) * 1e4
         result["interpretation"] = (
             f"Market price INR {current:,.2f} cannot be matched by varying {label} between "
-            f"{fmt.format(lo)} and {fmt.format(hi)}: even at the closest value ({fmt.format(primary['closest'])}) "
+            f"{_fmt_val(lo)} and {_fmt_val(hi)}: even at the closest value ({_fmt_val(primary['closest'])}) "
             f"the model stays {primary['side']} the market, so the market is pricing in something this driver alone "
             "cannot explain.")
     else:
@@ -4755,8 +4766,8 @@ def compute_reverse_dcf(company: CompanyFinancials, assumptions: DCFAssumptions,
         result.update({
             "implied_value": float(root), "spread_bps": float(spread_bps), "converged": primary["converged"],
             "iterations": primary["iterations"],
-            "interpretation": (f"At INR {current:,.2f} the market implies {label} of {fmt.format(root)} versus "
-                               f"{fmt.format(model_value)} in the model ({spread_bps:+,.0f} bps): {stance}."),
+            "interpretation": (f"At INR {current:,.2f} the market implies {label} of {_fmt_val(root)} versus "
+                               f"{_fmt_val(model_value)} in the model ({spread_bps:+,.0f} bps): {stance}."),
         })
     if driver == "initial_revenue_growth":
         result["implied_rev_growth"] = result["implied_value"] if primary["bracketed"] else _NAN

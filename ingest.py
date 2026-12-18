@@ -2999,11 +2999,21 @@ def _build_screener_company(
             "MARUTI": "Automobiles", "M&M": "Automobiles", "TATAMOTORS": "Automobiles", "BAJAJ-AUTO": "Automobiles",
             "BHARTIARTL": "Telecom", "ASIANPAINT": "Chemicals", "PIDILITIND": "Chemicals",
             "TITAN": "Consumer Discretionary", "TRENT": "Retail", "NTPC": "Power/Utilities", "POWERGRID": "Power/Utilities",
+            "HDFCBANK": "Banking/NBFC", "ICICIBANK": "Banking/NBFC", "SBIN": "Banking/NBFC", "KOTAKBANK": "Banking/NBFC",
+            "AXISBANK": "Banking/NBFC", "INDUSINDBK": "Banking/NBFC", "BANKBARODA": "Banking/NBFC", "PNB": "Banking/NBFC",
+            "CANBK": "Banking/NBFC", "FEDERALBNK": "Banking/NBFC", "IDFCFIRSTB": "Banking/NBFC", "BANDHANBNK": "Banking/NBFC",
+            "BAJFINANCE": "Banking/NBFC", "BAJAJFINSV": "Banking/NBFC",
         }
+        _nm_up = str(company_name or meta.get("Company Name") or "").upper()
         if _sym_root in _FALLBACK_INDUSTRY:
             industry = _FALLBACK_INDUSTRY[_sym_root]
             sector_label = resolve_sector_label(sector_value, industry)
             warnings.append(f"industry: Screener & Yahoo labels unavailable; mapped {_sym_root} -> {sector_label}.")
+        elif any(k in _nm_up for k in (" BANK", "FINSERV", "FINANCE LTD", "NBFC", "HOUSING FIN")):
+            industry = "Banking/NBFC"
+            sector_value, sector_tag = "Banking/NBFC", TAG_DERIVED
+            sector_label = "Banking/NBFC"
+            warnings.append(f"sector: bank/NBFC keyword detected in company name '{_nm_up}'; set to 'Banking/NBFC'.")
     if not industry and sector_value and sector_value != "Diversified":
         industry = _clean_industry_text(sector_value)
     non_op, non_op_tag = _build_balance_series(
