@@ -618,10 +618,15 @@ def render_capital_allocation_png(truth_obj: TruthObject, *, dpi: int = 220) -> 
     basis = _txt(forensics.get("capital_allocation_basis"), "unavailable")
     years = [str(y) for y in (forensics.get("capital_allocation_years") or [])]
 
-    cfo = _num(amounts.get("cfo"))
-    capex, dividends, paydown = (_num(amounts.get(k)) for k in ("capex", "dividends", "debt_paydown"))
+    lender_alloc = not bool(forensics.get("applicable", True))
+    cfo = None if lender_alloc else _num(amounts.get("cfo"))
+    capex, dividends, paydown = (
+        (None, None, None)
+        if lender_alloc
+        else tuple(_num(amounts.get(k)) for k in ("capex", "dividends", "debt_paydown"))
+    )
     cash_built = None
-    if cfo is not None and None not in (capex, dividends, paydown):
+    if not lender_alloc and cfo is not None and None not in (capex, dividends, paydown):
         cash_built = max(cfo - capex - dividends - paydown, 0.0)
     amount_by_key = {"CapEx": capex, "Dividends/Buybacks": dividends, "Debt Paydown": paydown,
                      "Cash Built": cash_built}

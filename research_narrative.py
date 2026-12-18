@@ -132,7 +132,7 @@ def verifier_claims(claims: list[dict] | None) -> list[dict] | None:
 # Display names
 # --------------------------------------------------------------------------- #
 DISPLAY_NAMES: dict[str, str] = {
-    "gordon_dcf": "Gordon Growth DCF",
+    "gordon_dcf": "Excess Return (Ke / g)",
     "exit_multiple_dcf": "Exit Multiple DCF",
     "peer_comps_band": "Peer Comps Band",
     "ddm_value": "Dividend Discount (DDM)",

@@ -4310,12 +4310,28 @@ def _ff_live_map(bk: "_Book", res: DCFResult, kind: str, ctx: dict[str, Any]) ->
 
         out["exit_multiple_dcf"] = (exit_px("-2"), f"={D['px_e']}", exit_px("+2"))
 
-    # DDM band (Ke +/- 100 bp)
+    # DDM band (Ke +/- 100 bp): 2-Stage DDM on Excess Return, 1-Stage Gordon on FCFF
     rec = ffr.get("ddm_value")
     if rec and ctx.get("ddm_cell"):
         dps, ke, g = ctx["dps"], ctx["ke"], ctx["g"]
-        out["ddm_value"] = (f'=IF({ke}+0.01>{g},{dps}/({ke}+0.01-{g}),"n/a")', f"={ctx['ddm_cell']}",
-                            f'=IF({ke}-0.01>{g},{dps}/({ke}-0.01-{g}),"n/a")')
+        if kind == "er" and ctx.get("X"):
+            _X = ctx["X"]
+            _div = _X["row"]("div")
+            _fr = _X["row"]("frac")
+            _tim = _X["row"]("tim")
+            _tdiv = _X["cell"]("div", _X["cT"])
+            _ttim = _X["cell"]("tim", _X["cT"])
+
+            def _ddm2_f(delta: str) -> str:
+                _k = f"({ke}{delta})"
+                return (f'=IF(AND({_k}>{g},{_X["sh"]}>0),'
+                        f'((SUMPRODUCT({_div}*{_fr}/(1+{_k})^{_tim})+{_tdiv}/({_k}-{g})/(1+{_k})^{_ttim}+{_X["opt"]})'
+                        f'*IF({ASM["accr_on"]}=1,(1+{_k})^{ASM["accr_years"]},1)-{_X["idiv"]})/{_X["sh"]},"n/a")')
+
+            out["ddm_value"] = (_ddm2_f("+0.01"), f"={ctx['ddm_cell']}", _ddm2_f("-0.01"))
+        else:
+            out["ddm_value"] = (f'=IF({ke}+0.01>{g},{dps}/({ke}+0.01-{g}),"n/a")', f"={ctx['ddm_cell']}",
+                                f'=IF({ke}-0.01>{g},{dps}/({ke}-0.01-{g}),"n/a")')
 
     # SOTP: the live SOTP tab when supplied, else the legacy dashboard SOTP point with a scaled engine band
     rec = ffr.get("sotp_range")
@@ -6457,7 +6473,7 @@ def _er_dashboard(bk: _Book, res: DCFResult, ASM: dict[str, str], C: dict[str, s
              "exit_multiple_dcf": "Exit-multiple DCF", "peer_comps_band": "Peer comps (P/B band)",
              "ddm_value": "DDM (Ke +/-100 bp)", "sotp_range": "Sum-of-the-parts"}
     ffr = res.football_field_ranges or {}
-    ff_live = _ff_live_map(bk, res, "er", {"ASM": ASM, "S": S, "H": H, "price": ASM["current_price"], "point_gordon": X["px"],
+    ff_live = _ff_live_map(bk, res, "er", {"ASM": ASM, "S": S, "H": H, "X": X, "price": ASM["current_price"], "point_gordon": X["px"],
                                             "ddm_cell": out.get("ddm_cell"), "dps": X["fw_dps"], "ke": C["ke"],
                                             "g": ASM["terminal_growth"]})
     ff_rows = []

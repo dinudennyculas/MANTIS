@@ -1116,9 +1116,16 @@ def _crosscheck_box(ctx: _Ctx, st: dict[str, ParagraphStyle], width: float) -> T
     ddm = res.ddm_crosscheck
     if ddm and _finite(ddm.get("ddm_value")):
         flag = f" FLAG: {ddm['flag_text']}" if ddm.get("flag") and ddm.get("flag_text") else ""
-        lines.append(("DDM:", f"{_inr(ddm.get('ddm_value'))} = D1 {_inr(ddm.get('d1'))} / (Ke {_pct(ddm.get('ke'), 2)} - g {_pct(ddm.get('g'), 2)}); "
-                              f"{_pct(ddm.get('premium_vs_intrinsic'), 1, signed=True)} vs intrinsic; dividends are "
-                              f"{_pct(ddm.get('payout_vs_fcff_ratio'), 0)} of Year-1 {str(ddm.get('payout_basis', 'cash flow')).replace('_', ' ')}.{flag}"))
+        if ddm.get("method") == "two_stage_ddm":
+            _tp = _f((res.terminal_value_breakdown or {}).get("terminal_payout_ratio"))
+            _tp_txt = f"terminal payout {_pct(_tp, 1)}" if _tp is not None else f"g {_pct(ddm.get('g'), 2)}"
+            lines.append(("2-Stage DDM:", f"{_inr(ddm.get('ddm_value'))} (explicit dividends + {_tp_txt}); "
+                                          f"{_pct(ddm.get('premium_vs_intrinsic'), 1, signed=True)} vs intrinsic; dividends are "
+                                          f"{_pct(ddm.get('payout_vs_fcff_ratio'), 0)} of Year-1 {str(ddm.get('payout_basis', 'cash flow')).replace('_', ' ')}.{flag}"))
+        else:
+            lines.append(("DDM:", f"{_inr(ddm.get('ddm_value'))} = D1 {_inr(ddm.get('d1'))} / (Ke {_pct(ddm.get('ke'), 2)} - g {_pct(ddm.get('g'), 2)}); "
+                                  f"{_pct(ddm.get('premium_vs_intrinsic'), 1, signed=True)} vs intrinsic; dividends are "
+                                  f"{_pct(ddm.get('payout_vs_fcff_ratio'), 0)} of Year-1 {str(ddm.get('payout_basis', 'cash flow')).replace('_', ' ')}.{flag}"))
     sotp = res.sotp_summary
     if sotp and _finite(sotp.get("sotp_price")):
         lines.append(("SOTP:", f"{_inr(sotp.get('sotp_price'), 0)} ({_inr(sotp.get('price_low'), 0)} - {_inr(sotp.get('price_high'), 0)}); "

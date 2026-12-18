@@ -576,7 +576,9 @@ def _er_waterfall_steps(val: Any, br: Any) -> list[tuple[str, str, str, float]]:
     bv0 = _num(br.get("book_value_equity_cr"))
     if bv0 is None:
         bv0 = _num(br.get("book_value_equity")) or 0.0
-    pv_exp = _num(br.get("pv_explicit_excess_returns_cr"))
+    pv_exp = _num(br.get("pv_excess_returns_cr"))
+    if pv_exp is None:
+        pv_exp = _num(br.get("pv_explicit_excess_returns_cr"))
     if pv_exp is None:
         pv_exp = _num(br.get("pv_explicit_fcff_cr")) or 0.0
     pv_tv = _num(br.get("pv_terminal_excess_return_cr"))
