@@ -438,7 +438,7 @@ def _year_label(value: Any) -> str:
 
 
 def _seam_rows(df: Any) -> list[tuple[str, float | None, float | None]]:
-    """(label, revenue, margin) rows from a DataFrame-like; tolerant of None, empty or odd frames."""
+    """(label, bar_metric, line_metric) rows from a DataFrame-like; tolerant of None, empty or odd frames."""
     if df is None:
         return []
     try:
@@ -449,27 +449,38 @@ def _seam_rows(df: Any) -> list[tuple[str, float | None, float | None]]:
     if count == 0:
         return []
     years = list(df["year"]) if "year" in columns else list(df.index)
-    revenue = list(df["revenue"]) if "revenue" in columns else [None] * count
-    margin = list(df["ebit_margin"]) if "ebit_margin" in columns else [None] * count
+    is_er = ("bv_end" in columns or "bv_start" in columns) and ("roe" in columns)
+    if is_er:
+        bar_col = "bv_end" if "bv_end" in columns else "bv_start"
+        bars = list(df[bar_col])
+        lines = list(df["roe"])
+    else:
+        bars = list(df["revenue"]) if "revenue" in columns else [None] * count
+        lines = list(df["ebit_margin"]) if "ebit_margin" in columns else [None] * count
     rows = []
-    for year, rev, mar in zip(years, revenue, margin):
-        rev_n, mar_n = _num(rev), _num(mar)
-        if rev_n is None and mar_n is None:
+    for year, b_val, l_val in zip(years, bars, lines):
+        b_n, l_n = _num(b_val), _num(l_val)
+        if b_n is None and l_n is None:
             continue
-        rows.append((_year_label(year), rev_n, mar_n))
+        rows.append((_year_label(year), b_n, l_n))
     return rows
 
 
 @_render_guard
 def render_hist_forecast_seam_png(hist_df: Any, proj_df: Any, *, company_name: str = "",
                                   dpi: int = 220) -> bytes:
-    """Revenue bars with an EBIT margin line and an ACTUAL | FORECAST divider."""
+    """Revenue bars with an EBIT margin line (or Book Equity bars with ROE line on Excess Return)."""
     dpi = _clamp_dpi(dpi, 220)
+    proj_cols = set(getattr(proj_df, "columns", ()) or ())
+    lender_mode = ("bv_end" in proj_cols or "bv_start" in proj_cols) and ("roe" in proj_cols)
     hist, proj = _seam_rows(hist_df), _seam_rows(proj_df)
     rows = hist + proj
     n_hist, n_proj, n = len(hist), len(proj), len(hist) + len(proj)
     name = _txt(company_name)
-    title = f"{name}: revenue and EBIT margin" if name else "Revenue and EBIT margin"
+    if lender_mode:
+        title = f"{name}: book equity and ROE" if name else "Book equity and ROE"
+    else:
+        title = f"{name}: revenue and EBIT margin" if name else "Revenue and EBIT margin"
 
     fig = None
     try:
@@ -525,11 +536,18 @@ def render_hist_forecast_seam_png(hist_df: Any, proj_df: Any, *, company_name: s
         ax.set_xticks(xs[::step])
         ax.set_xticklabels([rows[i][0] for i in range(0, n, step)], fontsize=7)
 
-        # Margin line on a twin axis, mapped into the upper band of the plot
+        bar_act_lbl = "Book equity (actual)" if lender_mode else "Revenue (actual)"
+        bar_fc_lbl = "Book equity (forecast)" if lender_mode else "Revenue (forecast)"
+        line_lbl = "ROE" if lender_mode else "EBIT margin"
+        sub_lbl = ("Book equity in INR Cr (left axis)  |  Return on equity % (right axis)"
+                   if lender_mode else
+                   "Revenue in INR Cr (left axis)  |  EBIT margin as % of revenue (right axis)")
+
+        # Rate line on a twin axis, mapped into the upper band of the plot
         valid = [(i, m) for i, m in enumerate(margin) if m is not None]
-        legend_handles: list[Any] = [Patch(facecolor=SLATE, label="Revenue (actual)")] if n_hist else []
+        legend_handles: list[Any] = [Patch(facecolor=SLATE, label=bar_act_lbl)] if n_hist else []
         if n_proj:
-            legend_handles.append(Patch(facecolor=SLATE_LIGHT, label="Revenue (forecast)"))
+            legend_handles.append(Patch(facecolor=SLATE_LIGHT, label=bar_fc_lbl))
         if valid:
             ax2 = ax.twinx()
             for side in ("top", "right", "left", "bottom"):
@@ -565,9 +583,9 @@ def render_hist_forecast_seam_png(hist_df: Any, proj_df: Any, *, company_name: s
                     ax2.annotate(f"{100 * m:.1f}%", (i, m), xytext=(0, 6), textcoords="offset points",
                                  ha="center", va="bottom", fontsize=6.4, color=CRIMSON, zorder=7)
             legend_handles.append(Line2D([0], [0], color=CRIMSON, linewidth=1.6, marker="o", markersize=3.6,
-                                         markerfacecolor=PAPER, markeredgewidth=1.2, label="EBIT margin"))
+                                         markerfacecolor=PAPER, markeredgewidth=1.2, label=line_lbl))
 
-        _editorial_header(fig, title, "Revenue in INR Cr (left axis)  |  EBIT margin as % of revenue (right axis)")
+        _editorial_header(fig, title, sub_lbl)
         if legend_handles:
             fig.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(0.03, 0.835),
                        ncol=len(legend_handles), frameon=False, fontsize=6.8, handlelength=1.5,
@@ -617,6 +635,8 @@ def render_capital_allocation_png(truth_obj: TruthObject, *, dpi: int = 220) -> 
         subtitle = f"Share of cumulative operating cash flow, {span} ({len(years)} years)"
     elif total > 0:
         subtitle = "Share of cumulative operating cash flow"
+    elif not bool(forensics.get("applicable", True)):
+        subtitle = "Cash-flow capital allocation scorecard not applicable for lenders (evaluate NIM, GNPA/NNPA, Tier-1 CAR)"
     else:
         subtitle = "Insufficient cash flow history to build the scorecard"
 
@@ -995,11 +1015,16 @@ def _card_metrics(truth_obj: Any) -> list[tuple[str, str]]:
 
     sotp_price = _num(sotp.get("sotp_value_per_share")) if hasattr(sotp, "get") else None
     implied = _num(valuation.get("reverse_dcf_implied_growth"))
+    implied_roe = _num(valuation.get("reverse_dcf_implied_terminal_roe"))
     tv_share = _num(valuation.get("tv_share_pct"))
     if sotp_price is not None:
         third = ("SOTP / SHARE (INR)", _fmt_price(sotp_price))
+    elif lender and implied_roe is not None:
+        third = ("IMPLIED TERM. ROE", _fmt_rate(implied_roe))
     elif implied is not None:
         third = ("IMPLIED REV GROWTH", _fmt_rate(implied))
+    elif lender:
+        third = ("IMPLIED TERM. ROE", "n/a")
     elif tv_share is not None:
         third = ("TV SHARE OF EV", f"{tv_share:,.1f}%")
     else:

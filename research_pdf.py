@@ -367,6 +367,20 @@ def _read_narrative(truth_obj: Any, narrative: Any) -> dict[str, Any]:
 def _forensics_table(f: Any, anomaly: dict) -> _Table:
     applicable = bool(f.get("applicable", True))
     amounts = f.get("capital_allocation_amounts_cr") or {}
+    if not applicable:
+        rows = [
+            ["CFO / EBITDA & Cash Built", "N/A", "Lender balance sheet", "N/A"],
+            ["Recommended lender screens", "NIM, GNPA, NNPA, Tier-1 CAR", "Banking & NBFC", "N/A"],
+            ["Contingent liabilities / net worth", _pp(f.get("contingent_to_networth_pct")),
+             f"<= {CONTINGENT_REVIEW_PCT:.0f}% (review)",
+             "REVIEW" if (_num(f.get("contingent_to_networth_pct")) is not None and _num(f.get("contingent_to_networth_pct")) > CONTINGENT_REVIEW_PCT) else "N/A"],
+            ["Related-party transactions / revenue", _pp(f.get("rpt_to_rev_pct")),
+             f"<= {RPT_REVIEW_PCT:.0f}% (review)",
+             "REVIEW" if (_num(f.get("rpt_to_rev_pct")) is not None and _num(f.get("rpt_to_rev_pct")) > RPT_REVIEW_PCT) else "N/A"],
+        ]
+        note = dedupe_repeats(_txt(f.get("applicability_note")) or "EBITDA and corporate cash-flow conversion screens do not apply to lenders.")
+        return _Table("Earnings quality screens", ["Test", "Value", "Screen", "Status"], rows,
+                      [3.2, 1.7, 1.9, 0.9], ["l", "r", "l", "l"], tone_col=3, note=note)
 
     def years(key: str) -> str:
         n = len(f.get(key) or [])
@@ -557,13 +571,45 @@ def _bridge_table(val: Any, br: Any, sb: Any, lender: bool, date_sources: tuple[
                   ["l", "r"], bold_rows=tuple(bold), note=note)
 
 
+def _er_waterfall_steps(val: Any, br: Any) -> list[tuple[str, str, str, float]]:
+    """``(table label, chart label, kind, signed value)`` from BV0 to Equity Value on Excess Return."""
+    bv0 = _num(br.get("book_value_equity_cr"))
+    if bv0 is None:
+        bv0 = _num(br.get("book_value_equity")) or 0.0
+    pv_exp = _num(br.get("pv_explicit_excess_returns_cr"))
+    if pv_exp is None:
+        pv_exp = _num(br.get("pv_explicit_fcff_cr")) or 0.0
+    pv_tv = _num(br.get("pv_terminal_excess_return_cr"))
+    if pv_tv is None:
+        pv_tv = _num(br.get("pv_tv_cr")) or 0.0
+    opt = _num(br.get("less_options_cr"))
+    if opt is None:
+        opt = _num(br.get("less_options")) or 0.0
+    eq_pre = bv0 + pv_exp + pv_tv - opt
+    eq_final = _num(br.get("equity_value_cr"))
+    if eq_final is None:
+        eq_final = eq_pre
+    steps: list[tuple[str, str, str, float]] = [
+        ("Starting book equity (BV0)", "BV0", "total", bv0),
+        ("PV of explicit excess returns", "+PV Exp. ER", "step", pv_exp),
+        ("PV of terminal excess return", "+PV Term. ER", "step", pv_tv),
+    ]
+    if abs(opt) > 1e-6:
+        steps.append(("Less employee options", "-Options", "step", -abs(opt)))
+    net_rf = eq_final - eq_pre
+    if abs(net_rf) > 1e-6:
+        steps.append(("Net roll-forward & interim div.", "Roll-fwd", "step", net_rf))
+    steps.append(("Equity value", "Equity\nvalue", "total", eq_final))
+    return steps
+
+
 @_render_guard
 def _render_bridge_waterfall_png(truth_obj: Any, *, dpi: int = 200) -> bytes | None:
-    """EV to equity waterfall with one bar per bridge line.  Returns None on the lender route."""
+    """Waterfall chart from EV to equity (corporate) or BV0 to equity (Excess Return lender)."""
     route, val = _sec(truth_obj, "route"), _sec(truth_obj, "valuation")
-    if str(route.get("route_id", "")) == "financial_services" or val.get("model_type") == "excess_return":
-        return None
-    steps = _bridge_steps(val, _sec(truth_obj, "bridge"))
+    is_lender = str(route.get("route_id", "")) == "financial_services" or val.get("model_type") == "excess_return"
+    br = _sec(truth_obj, "bridge")
+    steps = _er_waterfall_steps(val, br) if is_lender else _bridge_steps(val, br)
     if not steps:
         return None
     dpi = max(72, min(int(dpi), 600))
@@ -601,8 +647,10 @@ def _render_bridge_waterfall_png(truth_obj: Any, *, dpi: int = 200) -> bytes | N
         if lo < 0:
             ax.axhline(0.0, color=CH_AXIS, linewidth=0.7, zorder=2)
         name = _company_name(truth_obj)
+        w_title = (f"{name}: book equity to equity value" if is_lender else f"{name}: enterprise value to equity value") if name else (
+            "Book equity to equity value" if is_lender else "Enterprise value to equity value")
         _editorial_header(
-            fig, f"{name}: enterprise value to equity value" if name else "Enterprise value to equity value",
+            fig, w_title,
             f"INR Cr  |  Valuation date {_txt(getattr(truth_obj, 'valuation_date', ''), 'n/a')}  |  "
             f"Equity value INR {_fmt_cr(steps[-1][3])} Cr")
         _editorial_footer(fig, ["Each bar matches one line of the bridge table."], _stamp(truth_obj))
@@ -905,6 +953,7 @@ def _build_model(truth_obj: TruthObject, narrative: Any, verification: Any,
 _EVIDENCE_LABELS = {
     "share_bridge.fully_diluted_shares_cr": "Share Bridge \u00b7 Diluted Shares",
     "valuation.wacc": "Valuation \u00b7 WACC",
+    "valuation.cost_of_equity": "Valuation \u00b7 Cost of Equity",
     "forensics.cfo_to_pat_5y": "Forensics \u00b7 CFO to PAT (5y)",
 }
 _LABEL_WORDS = {"wacc": "WACC", "cfo": "CFO", "pat": "PAT", "roe": "ROE", "roic": "ROIC", "ev": "EV",
@@ -1228,7 +1277,8 @@ def _page_valuation(m: _Model, st: dict[str, ParagraphStyle], figs: dict[str, by
                     waterfall_on_cover: bool) -> list[Any]:
     items = _heading(3, "Valuation framing", st) + _section_block(m, "valuation_framing", st)
     if not waterfall_on_cover:
-        items += _figure(m, figs.get("waterfall"), "Enterprise value to equity value.", st, FRAME_W, 238)
+        wf_cap = "Book equity to equity value (Excess Return bridge)." if m.lender else "Enterprise value to equity value."
+        items += _figure(m, figs.get("waterfall"), wf_cap, st, FRAME_W, 238)
     lw, rw = _split(0.52)
     left = _rl_table(m.tables["bridge"], lw, st)
     right = _rl_table(m.tables["wacc"], rw, st) + [Spacer(1, 4)] + _rl_table(m.tables["shares"], rw, st)
@@ -1374,7 +1424,7 @@ def _render_figures(truth_obj: Any, hist_df: Any, proj_df: Any, figures: dict | 
     }
     for key, job in jobs.items():
         # A caller may suppress the waterfall with None but cannot swap in the old bundled chart
-        if key in given and (key != "waterfall" or given[key] is None):
+        if key in given and given[key] is not None:
             out[key] = given[key]
             continue
         try:

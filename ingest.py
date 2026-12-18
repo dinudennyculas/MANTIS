@@ -486,14 +486,25 @@ class CompanyFinancials:
         """
         last = self.historical_df.iloc[-1]
         lease = float(last["lease_liabilities"])
-        interim = bool(self.latest_bs_is_interim and None not in (
-            self.latest_bs_borrowings_cr, self.latest_bs_cash_cr, self.latest_bs_investments_cr))
+        if self.archetype == "financial_services":
+            interim = bool(self.latest_bs_is_interim and self.latest_bs_equity_cr is not None
+                           and float(self.latest_bs_equity_cr) > 0.0)
+        else:
+            interim = bool(self.latest_bs_is_interim and None not in (
+                self.latest_bs_borrowings_cr, self.latest_bs_cash_cr, self.latest_bs_investments_cr))
         if interim:
             if self.latest_bs_lease_liabilities_cr is not None:
                 lease = float(self.latest_bs_lease_liabilities_cr)
-            combined = float(self.latest_bs_borrowings_cr)
-            debt = max(0.0, combined - lease)
-            cash, investments = float(self.latest_bs_cash_cr), float(self.latest_bs_investments_cr)
+            if self.latest_bs_borrowings_cr is not None:
+                combined = float(self.latest_bs_borrowings_cr)
+                debt = max(0.0, combined - lease)
+            else:
+                debt = float(last["total_debt"])
+                combined = debt + lease
+            cash = (float(self.latest_bs_cash_cr) if self.latest_bs_cash_cr is not None
+                    else float(last["cash_and_equivalents"]))
+            investments = (float(self.latest_bs_investments_cr) if self.latest_bs_investments_cr is not None
+                           else float(self.non_operating_investments_cr))
         else:
             debt = float(last["total_debt"])
             combined = debt + lease
@@ -2341,7 +2352,8 @@ def _fetch_yf_enrichment(symbol: str) -> dict[str, Any]:
 
 
 def _interim_from_quarterly(frame: pd.DataFrame | None, annual_end: Any, ttm_period_end: Any = None, *,
-                            fy_investments: float | None = None, fy_cash: float | None = None) -> dict[str, Any] | None:
+                            fy_investments: float | None = None, fy_cash: float | None = None,
+                            financial: bool = False) -> dict[str, Any] | None:
     """Convert a Yahoo ``quarterly_balance_sheet`` (raw INR) into ``latest_bs_*`` scalars (INR Cr), or ``None``.
 
     Picks the newest column strictly inside the interim window (``INTERIM_MIN_DAYS`` .. ``INTERIM_MAX_DAYS`` after the
@@ -2401,7 +2413,10 @@ def _interim_from_quarterly(frame: pd.DataFrame | None, annual_end: Any, ttm_per
         "latest_bs_lease_liabilities_cr": lease if lease is not None and lease >= 0.0 else None,
         "latest_bs_minority_interest_cr": minority if minority is not None and minority >= 0.0 else None,
     }
-    if None in (result["latest_bs_borrowings_cr"], result["latest_bs_cash_cr"], result["latest_bs_investments_cr"]):
+    if financial:
+        if result["latest_bs_equity_cr"] is None or float(result["latest_bs_equity_cr"]) <= 0.0:
+            return None
+    elif None in (result["latest_bs_borrowings_cr"], result["latest_bs_cash_cr"], result["latest_bs_investments_cr"]):
         return None
     return result
 
@@ -3062,7 +3077,9 @@ def _build_screener_company(
                     return column[alias] if column[alias] >= 0.0 else None
             return 0.0 if fy_value == 0.0 else None     # a blank cell is valid only when FY was also nil
 
-        share_capital, reserves = column.get("equity share capital"), column.get("reserves")
+        share_capital = next((column[k] for k in ("equity share capital", "equity capital", "share capital")
+                              if k in column), None)
+        reserves = column.get("reserves")
         latest_bs = {
             "latest_bs_date": when.date().isoformat(), "latest_bs_is_interim": True,
             "latest_bs_borrowings_cr": interim_value(fy_borrowings, "borrowings"),
@@ -3072,10 +3089,15 @@ def _build_screener_company(
                                     else share_capital + reserves),
             "latest_bs_lease_liabilities_cr": column.get("lease liabilities"),
             "latest_bs_minority_interest_cr": column.get("minority interest")}
-        missing = [label for key, label in (("latest_bs_borrowings_cr", "Borrowings"),
-                                            ("latest_bs_cash_cr", "Cash & Bank"),
-                                            ("latest_bs_investments_cr", "Investments"))
-                   if latest_bs[key] is None]
+        if banking:
+            missing = (["Book Equity (Share Capital + Reserves)"]
+                       if (latest_bs["latest_bs_equity_cr"] is None or float(latest_bs["latest_bs_equity_cr"]) <= 0.0)
+                       else [])
+        else:
+            missing = [label for key, label in (("latest_bs_borrowings_cr", "Borrowings"),
+                                                ("latest_bs_cash_cr", "Cash & Bank"),
+                                                ("latest_bs_investments_cr", "Investments"))
+                       if latest_bs[key] is None]
         if missing:
             warnings.append(f"interim balance sheet {when.date()}: {missing} not usable; the valuation bridge "
                             f"stays on {last_year} to avoid mixing dates.")
@@ -3095,7 +3117,7 @@ def _build_screener_company(
         try:
             fallback = _interim_from_quarterly(
                 fetched.get("quarterly_balance_sheet"), annual_end, ttm.get("ttm_period_end"),
-                fy_investments=fy_investments, fy_cash=fy_cash)
+                fy_investments=fy_investments, fy_cash=fy_cash, financial=banking)
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"yahoo quarterly balance sheet could not be read ({type(exc).__name__}).")
         if fallback is not None:

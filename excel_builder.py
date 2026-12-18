@@ -5053,6 +5053,12 @@ def _er_assumptions(bk: _Book, res: DCFResult) -> dict[str, str]:
     inp("employee_option_value_cr", "Employee option value deducted", _fnum(a.employee_option_value_cr), "cr", "INR Cr",
         ml("employee_option_value_cr"), "Deducted from equity value.",
         validation={"validate": "decimal", "criteria": ">=", "value": 0})
+    _est_nci = max(float(getattr(co, "estimated_minority_interest_cr", 0.0) or 0.0),
+                   float(co.historical_df["minority_interest"].iloc[-1]) if "minority_interest" in co.historical_df.columns else 0.0)
+    inp("er_nci_cr", "Subsidiary / NCI exposure (SOTP governance flag)", _est_nci, "cr", "INR Cr",
+        cl("estimated_minority_interest_cr"),
+        "Max of reported minority interest and pre-flight estimated NCI value (> 0 triggers SOTP review WARN).",
+        role="calc", align="right")
 
     sect("5.  IB ADJUSTMENTS  (v2: stub period and Treasury Stock Method ESOP dilution)")
     inp("use_stub_period", "Stub-period discounting? (1 = on, 0 = off)", 1 if a.use_stub_period else 0, "int", "toggle",
@@ -5060,9 +5066,9 @@ def _er_assumptions(bk: _Book, res: DCFResult) -> dict[str, str]:
         "On: Year 1 carries only the stub fraction of its excess return and all years are discounted from the valuation date; "
         "off: v1 end-of-year timing (t).",
         validation={"validate": "list", "source": [0, 1]})
-    inp("mid_year_convention", "Mid-year discounting inside the stub grid? (1 = yes, 0 = no)", 1 if a.mid_year_convention else 0,
+    inp("mid_year_convention", "Mid-year convention (1 = yes, 0 = no)", 1 if a.mid_year_convention else 0,
         "int", "toggle", ml("mid_year_convention"),
-        "Only used while stubbing is on: Year 1 at stub / 2, Year t at stub + t - 1.5 (1) or stub, stub + t - 1 (0).",
+        "On: Year 1 at stub / 2 and Year t at stub + t - 1.5 (collapses to t - 0.5 when stub = 1.0); off: year-end timing.",
         validation={"validate": "list", "source": [0, 1]})
     inp("valuation_date", "Valuation date", _xl_serial(_valuation_day(res)), "date", "date", ml("valuation_date"),
         "Stub fraction = share of the Indian fiscal year (ends 31-Mar) remaining after this date.",
@@ -5217,6 +5223,17 @@ def _er_historical(bk: _Book, res: DCFResult, ASM: dict[str, str]) -> _Hist:
     sect("BALANCE SHEET  (equity-model items)")
     data("eq", "Total equity (book value of shareholders' equity)", "total_equity", True)
     data("debt", "Borrowings (total debt; raw material, not deducted)", "total_debt")
+    vbs_er = _vbs(res)
+    if vbs_er is not None:
+        is_int = (vbs_er.get("anchor") == "interim" and float(vbs_er.get("equity_cr") or 0.0) > 0.0)
+        bs_lbl = str(vbs_er.get("balance_sheet_basis") or ("Interim balance sheet" if is_int else "FY annual balance sheet"))
+        r_veq = row[0]
+        rows["vbs_eq"] = r_veq
+        bk.put(ws, r_veq, 1, f"Valuation-date book equity ({bs_lbl})", "label", indent=1, bold=True)
+        bk.put(ws, r_veq, cL, float(vbs_er["equity_cr"]) if is_int else f"={L('eq', n - 1)}",
+               "input" if is_int else None, "cr", bold=True, align="right")
+        bk.put(ws, r_veq, cLin, str(co.lineage.get("bs_anchor_date") or bs_lbl), "muted", font_size=8)
+        row[0] += 1
 
     sect("LIVE BOOK EQUITY, RETURN & PAYOUT RATIOS  (Excel formulas)")
     calc("bv", "Book equity used in the valuation", lambda i: f"={L('eq', i)}", "cr", bold=True,
@@ -5399,7 +5416,9 @@ def _er_projections(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C:
     panel("p0", "Year-1 payout ratio",
           f"=IF({ASM['payout_link']}=1,{loc['pt']},{ASM['initial_payout']})", "pct2",
           "Sustainable terminal payout (link = 1) or the Assumptions input; fades linearly to the terminal payout")
-    panel("bv0", "Starting book equity (BV0)", f"={H.last('eq')}", "cr", "Historical Data: latest total equity")
+    bv0_ref = _ref(S_HIS, H.rows["vbs_eq"], H.c0 + H.n - 1) if "vbs_eq" in H.rows else H.last("eq")
+    panel("bv0", "Starting book equity (BV0)", f"={bv0_ref}", "cr",
+          "Historical Data: valuation-date book equity (interim when ingested, else latest FY)")
     panel("shares", "Basic shares (Cr)", f"={ASM['diluted_shares_cr']}", "num2", "Assumptions (pre ESOP dilution)")
     panel("options", "Employee option value (INR Cr)", f"={ASM['employee_option_value_cr']}", "cr", "Assumptions")
     panel("esop_n", "ESOP options outstanding (Cr)", f"={ASM['esop_options_cr']}", "num3", "Assumptions (Treasury Stock Method)")
@@ -5407,7 +5426,7 @@ def _er_projections(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C:
     panel("warr", "Warrants & convertibles (Cr)", f"={ASM['sb_warrants_convertibles_cr']}", "num3", "Assumptions (share bridge)")
     panel("price", "Current share price (INR)", f"={ASM['current_price']}", "price", "Assumptions")
     panel("use", "Stub-period discounting (1 = on)", f"={ASM['use_stub_period']}", "int", "Assumptions")
-    panel("mid", "Mid-year convention inside the stub grid (1 = yes)", f"={ASM['mid_year_convention']}", "int", "Assumptions")
+    panel("mid", "Mid-year convention (1 = yes)", f"={ASM['mid_year_convention']}", "int", "Assumptions")
     panel("stub", "Stub fraction applied", f"={ASM['stub_fraction']}", "num4", "Assumptions (1.0 when stubbing is off)", bold=True)
 
     # ---- projection table ---------------------------------------------------- #
@@ -5482,7 +5501,7 @@ def _er_projections(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C:
         w("chg", c, f"={L('bvs', c)}*{L('ke', c)}")
         w("er", c, f"={L('ni', c)}-{L('chg', c)}")
         w("frac", c, f"=IF({tc}=1,{loc['stub']},1)")
-        w("tim", c, "=" + _stub_timing(tc, loc["use"], loc["stub"], loc["mid"], v1_year_end=True))
+        w("tim", c, "=" + _stub_timing(tc, loc["use"], loc["stub"], loc["mid"], v1_year_end=False))
         w("df", c, f"=IF({act}=1,1/(1+{loc['ke']})^{L('tim', c)},0)")
         w("pv", c, f"={L('er', c)}*{L('frac', c)}*{L('df', c)}")
         w("div", c, f"={L('ni', c)}*{L('pay', c)}")
@@ -5502,7 +5521,7 @@ def _er_projections(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C:
     w("chg", cT, f"={L('bvs', cT)}*{L('ke', cT)}")
     w("er", cT, f"={L('ni', cT)}-{L('chg', cT)}")
     w("frac", cT, "=1")
-    w("tim", cT, f"=IF({loc['use']}=1,IF({loc['mid']}=1,{loc['stub']}+{Nref}-1.5,{loc['stub']}+{Nref}-1),{Nref})")
+    w("tim", cT, f"=IF({loc['mid']}=1,{loc['stub']}+{Nref}-1.5,{loc['stub']}+{Nref}-1)")
     w("df", cT, f"=1/(1+{loc['ke']})^{L('tim', cT)}")
     bk.put(ws, R["pv"], cT, "n/a (see TV)", "muted", align="right", font_size=8)
     w("div", cT, f"={L('ni', cT)}*{L('pay', cT)}")
@@ -5537,7 +5556,7 @@ def _er_projections(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C:
     tv_line("tv", "Terminal excess return value (at Year N)", f"=IF({tt('spread')}>0,{tt('ner')}/{tt('spread')},0)", "cr",
             "TV_ER = BV_end_N x (ROE_T - Ke) / (Ke - g)", bold=True)
     tv_line("df", "Discount factor  1 / (1 + Ke)^timing", f"={L('df', cT)}", "df",
-            "Timing of the terminal block: stub-aware (stub + N - 1.5 mid-year, stub + N - 1 year-end); N when stubbing is off")
+            "Timing of the terminal block: stub + N - 1.5 (mid-year) or stub + N - 1 (year-end); stub = 1.0 when stubbing is off")
     tv_line("pv", "PV of terminal excess return", f"={tt('tv')}*{tt('df')}", "cr", "", bold=True, bg_color=CARD_BG)
     tv_line("feas", "Terminal value defined?", f'=IF({tt("spread")}>0,"YES","NO: Ke <= g")', None, "", align="right")
 
@@ -5692,11 +5711,11 @@ def _er_sensitivity(bk: _Book, res: DCFResult, ASM: dict[str, str], C: dict[str,
     panel("rf", "Clean risk-free rate (cap on scenario terminal growth)", f"={C['rf']}", "pct2", "Cost of Equity")
     panel("erp", "Total India equity risk premium", f"={C['erp']}", "pct2", "Cost of Equity (beta tornado: Ke moves by beta delta x ERP)")
     panel("use", "Stub-period discounting (1 = on)", f"={xp['use']}", "int", "Assumptions")
-    panel("mid", "Mid-year convention inside the stub grid (1 = yes)", f"={xp['mid']}", "int", "Assumptions")
+    panel("mid", "Mid-year convention (1 = yes)", f"={xp['mid']}", "int", "Assumptions")
     panel("stub", "Stub fraction applied", f"={xp['stub']}", "num4", "Assumptions (1.0 when stubbing is off)")
     panel("tim_T", "Terminal block discount timing (years)",
-          f"=IF({P['use']}=1,IF({P['mid']}=1,{P['stub']}+{P['n']}-1.5,{P['stub']}+{P['n']}-1),{P['n']})", "period",
-          "Stub + N - 1.5 (mid-year) or stub + N - 1 (year-end) with stubbing on; N when it is off")
+          f"=IF({P['mid']}=1,{P['stub']}+{P['n']}-1.5,{P['stub']}+{P['n']}-1)", "period",
+          "Stub + N - 1.5 (mid-year) or stub + N - 1 (year-end); stub = 1.0 when stubbing is off")
 
     scale = {"type": "3_color_scale", "min_color": "#F8696B", "mid_color": "#FFEB84", "max_color": "#63BE7B"}
     ks = (-2, -1, 0, 1, 2)
@@ -5760,13 +5779,13 @@ def _er_sensitivity(bk: _Book, res: DCFResult, ASM: dict[str, str], C: dict[str,
     for t in range(1, NMAX + 2):
         bk.put(ws, t_row, cB1 + t - 1, t, "muted", "int", align="center")
     Nn = P["n"]
-    bk.put(ws, tim_row, 1, "Discount period (years): stub-aware timing (t when stubbing is off)", "label", indent=1, italic=True)
+    bk.put(ws, tim_row, 1, "Discount period (years): mid-year / year-end timing (stub = 1.0 when stubbing is off)", "label", indent=1, italic=True)
     bk.put(ws, fr_row, 1, "Cash-flow fraction: stub in Year 1, 1.0 afterwards", "label", indent=1, italic=True)
     for t in range(1, NMAX + 1):
         c = cB1 + t - 1
         tc = _a(t_row, c, True, False)
         bk.put(ws, w_row, c, f"=IF({tc}<={Nn},({tc}-1)/MAX({Nn}-1,1),1)", None, "num3", align="center")
-        bk.put(ws, tim_row, c, "=" + _stub_timing(tc, P["use"], P["stub"], P["mid"], v1_year_end=True), None, "period",
+        bk.put(ws, tim_row, c, "=" + _stub_timing(tc, P["use"], P["stub"], P["mid"], v1_year_end=False), None, "period",
                align="center")
         bk.put(ws, fr_row, c, f"=IF({tc}=1,{P['stub']},1)", None, "num4", align="center")
     t_rng = _lrng(t_row, cB1, t_row, cB1 + NMAX - 1)
@@ -5979,7 +5998,7 @@ def _er_audit(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C: dict[
     flags = list(co.preflight_flags)
     prm0 = fl0 + 3 + max(len(flags), 1) + 4             # parameter table
     keys = ["tv_cap", "roe_warn", "roe_fail", "roe_lo", "ke_g_min", "roe0_hi", "pb_lo", "pb_hi", "hist_gap",
-            "peer_pe_lo", "peer_pe_hi", "peer_pb_lo", "peer_pb_hi", "macro_days", "beta_se", "beta_r2"]
+            "peer_pe_lo", "peer_pe_hi", "peer_pb_lo", "peer_pb_hi", "macro_days", "beta_se", "beta_r2", "mkt_gap"]
     PR = {k: _a(prm0 + 2 + i, 3) for i, k in enumerate(keys)}
     bands = get_sector_multiples(_sector_label(co))
 
@@ -6063,6 +6082,24 @@ def _er_audit(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C: dict[
             f'=IF({ASM["beta_is_regression"]}=0,"PASS",IF(OR(AND(ISNUMBER({ASM["beta_se"]}),{ASM["beta_se"]}>{PR["beta_se"]}),'
             f'AND(ISNUMBER({ASM["beta_r2"]}),{ASM["beta_r2"]}<{PR["beta_r2"]})),"WARN","PASS"))',
             "A regression beta with SE > 0.12 or R-squared < 0.20 is mostly noise; not applicable to override / bottom-up betas."),
+        "Subsidiary / NCI SOTP review": (
+            "subsidiary / minority-interest exposure (INR Cr)", f"={ASM['er_nci_cr']}", "cr", "=0", "cr",
+            '=IF({v}>{t},"WARN","PASS")',
+            "Consolidated book equity carries listed subsidiaries at historical book cost; WARN when material NCI requires Bank + Subsidiaries SOTP."),
+        "Market price divergence": (
+            "absolute gap between intrinsic value and market price", f"=ABS({X['up']})", "pct", f"={PR['mkt_gap']}", "pct",
+            '=IF(NOT(ISNUMBER({v})),"PASS",IF({v}>{t},"WARN","PASS"))',
+            "WARN when intrinsic value diverges more than 25% from market price: review Ke, ROE recovery, terminal g, or uncaptured subsidiary SOTP."),
+        "Share Count Bridge Integrity": (
+            "live basic + TSM + warrants - engine fully diluted shares (Cr)",
+            f"={X['shb']}+{X['tsm']}+{X['war']}-{ASM['sb_fully_diluted_shares_cr']}", "num4", "=0.001", "num4",
+            f'=IF(ABS({{v}})>{{t}},"FAIL",IF(AND({X["shb"]}>0,({X["sh"]}/{X["shb"]}-1)*100>{getattr(__import__("dcf_engine"), "SHARE_DILUTION_WARN_PCT", 10.0)}),"WARN","PASS"))',
+            "PASS when basic + ESOP TSM + warrants tie to fully diluted shares within tolerance and dilution is within limit."),
+        "Valuation Balance Sheet Anchor": (
+            "elapsed days from balance-sheet anchor date to valuation date",
+            f"={ASM['valuation_date']}-{ASM['rf_anchor_date']}", "num1", "=0", "num1",
+            f'=IF(AND({ASM["rf_interim"]}=1,{{v}}<{{t}}),"WARN",IF({X["bv0"]}>0,"PASS","FAIL"))',
+            "PASS when valuation-date book equity is positive and the balance-sheet anchor does not post-date the valuation date."),
     }
     for i, chk in enumerate(checks):
         name = str(chk["check_name"])
@@ -6160,7 +6197,8 @@ def _er_audit(bk: _Book, res: DCFResult, ASM: dict[str, str], H: _Hist, C: dict[
               ("peer_pb_hi", "Peer P/B band: upper", float(bands["pb_range"][1]), "mult"),
               ("macro_days", "Macro table age: WARN beyond (days)", float(GOV_MACRO_STALE_DAYS), "int"),
               ("beta_se", "Beta precision: standard-error ceiling", float(GOV_BETA_SE), "num2"),
-              ("beta_r2", "Beta precision: R-squared floor", float(GOV_BETA_R2), "num2")]
+              ("beta_r2", "Beta precision: R-squared floor", float(GOV_BETA_R2), "num2"),
+              ("mkt_gap", "Market price divergence: WARN above", 0.25, "pct")]
     for i, (k, label, value, nf) in enumerate(params):
         r = prm0 + 2 + i
         bk.put(ws, r, 2, label, "label", indent=1)
@@ -6349,8 +6387,16 @@ def _er_dashboard(bk: _Book, res: DCFResult, ASM: dict[str, str], C: dict[str, s
     if ddm:
         dr = 26
         ni1 = _ref(S_ERP, R["ni"], cY(1))
+        _ddm_div = X["row"]("div")
+        _ddm_fr = X["row"]("frac")
+        _ddm_df = X["row"]("df")
+        _ddm_tdiv = X["cell"]("div", X["cT"])
+        _ddm_tdf = X["cell"]("df", X["cT"])
+        _ddm_f = (f'=IF(AND({C["ke"]}>{ASM["terminal_growth"]},{X["sh"]}>0),'
+                  f'((SUMPRODUCT({_ddm_div}*{_ddm_fr}*{_ddm_df})+{_ddm_tdiv}/({C["ke"]}-{ASM["terminal_growth"]})*{_ddm_tdf}+{X["opt"]})'
+                  f'*{X["accf"]}-{X["idiv"]})/{X["sh"]},"n/a")')
         rows_d = [
-            ("DDM value / share  = D1 / (Ke - g)", f'=IF({C["ke"]}>{ASM["terminal_growth"]},{X["fw_dps"]}/({C["ke"]}-{ASM["terminal_growth"]}),"n/a")', "price"),
+            ("2-Stage DDM value / share  (explicit + terminal)", _ddm_f, "price"),
             ("  Dividends / Year-1 net income", f'=IF({ni1}>0,{H.last("div")}/{ni1},"n/a")', "pct"),
             ("  DDM premium vs intrinsic value", f'=IF(AND(ISNUMBER({_a(dr, 10)}),{X["px"]}>0),{_a(dr, 10)}/{X["px"]}-1,"n/a")', "pct"),
             ("  Payout flag", f'=IF({ni1}<=0,"FLAG: payout not covered",IF({_a(dr + 1, 10)}>={DDM_PAYOUT_FLAG},"FLAG: payout not covered","OK"))', None),

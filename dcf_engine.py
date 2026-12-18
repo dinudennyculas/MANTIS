@@ -3329,11 +3329,9 @@ def compute_excess_return_projections(bv0: float, ke: float, initial_roe: float,
         net_income = bv_start * roe_t
         equity_charge = bv_start * ke
         excess_return = net_income - equity_charge
-        if stub_fraction is None:
-            fraction, timing = 1.0, float(t)
-        else:
-            fraction = stub_fraction if t == 1 else 1.0
-            timing = compute_discount_timing(t, stub_fraction, mid_year)
+        eff_stub = 1.0 if stub_fraction is None else float(stub_fraction)
+        fraction = float(stub_fraction) if (stub_fraction is not None and t == 1) else 1.0
+        timing = compute_discount_timing(t, eff_stub, mid_year)
         discount_factor = (1.0 + ke) ** (-timing)
         dividends = net_income * payout_t
         retained = net_income * (1.0 - payout_t)
@@ -3444,9 +3442,8 @@ def run_excess_return_valuation(bv0: float, shares_cr: float, ke: float, termina
     proj = compute_excess_return_projections(bv0, ke, initial_roe, terminal_roe, payout_initial,
                                              payout_terminal, forecast_years,
                                              stub_fraction=stub_fraction, mid_year=mid_year)
-    term_timing = None if stub_fraction is None else (
-        compute_discount_timing(int(forecast_years), stub_fraction, True) if mid_year
-        else stub_fraction + int(forecast_years) - 1.0)
+    eff_stub = 1.0 if stub_fraction is None else float(stub_fraction)
+    term_timing = compute_discount_timing(int(forecast_years), eff_stub, mid_year)
     term = compute_excess_return_terminal(float(proj["bv_end"].iloc[-1]), terminal_roe, ke,
                                           terminal_growth, forecast_years, discount_timing=term_timing)
     pv_excess = float(proj["pv_excess_return"].sum())
@@ -3593,6 +3590,29 @@ def run_excess_return_audit_checks(result_parts: dict) -> list[dict]:
     # v3.0: discount-rate inputs are equally relevant for the equity model
     checks.append(_macro_freshness_check(result_parts["assumptions"]))
     checks.append(_beta_precision_check(result_parts["company"]))
+
+    # v4.1: financial-services subsidiary SOTP / NCI leakage & severe market-price divergence checks
+    co_er = result_parts["company"]
+    est_nci = float(getattr(co_er, "estimated_minority_interest_cr", 0.0) or 0.0)
+    bs_nci = float(co_er.historical_df["minority_interest"].iloc[-1]) if "minority_interest" in co_er.historical_df.columns else 0.0
+    nci_val = max(est_nci, bs_nci)
+    if nci_val > 0.0:
+        s_nci, d_nci = "WARN", (f"Material subsidiary / NCI exposure (INR {nci_val:,.0f} Cr) sits at historical book cost inside "
+                                "consolidated BV0; evaluate listed subsidiaries separately via Bank + Subsidiaries SOTP.")
+    else:
+        s_nci, d_nci = "PASS", "No material minority-interest / subsidiary profit leakage detected."
+    checks.append(_check("Subsidiary / NCI SOTP review", s_nci, d_nci,
+                         "Consolidated book equity understates listed financial subsidiaries (life, AMC, NBFC); value via SOTP when material."))
+
+    up_er = float(val.get("upside_pct", _NAN))
+    if math.isfinite(up_er) and abs(up_er) > 0.25:
+        s_div, d_div = "WARN", (f"Intrinsic value diverges {up_er:+.1%} from market price (> 25% threshold): review Ke, "
+                                "ROE recovery path, terminal g, and uncaptured subsidiary SOTP value.")
+    else:
+        s_div, d_div = "PASS", (f"Intrinsic value is within 25% of market price ({up_er:+.1%})."
+                                if math.isfinite(up_er) else "Market price unavailable for divergence check.")
+    checks.append(_check("Market price divergence", s_div, d_div,
+                         "Large divergence (> 25%) on a liquid lender signals either trough ROE anchoring, conservative Ke/g, or missing subsidiary SOTP."))
     return checks
 
 
@@ -3609,16 +3629,19 @@ def _resolve_er_inputs(company: CompanyFinancials, a: DCFAssumptions) -> dict:
     payout_t = compute_terminal_payout_ratio(g, roe_t) if roe_t > 0 else _NAN
     roe_0 = float(a.initial_roe) if a.initial_roe is not None else roe_t
     payout_0_set = a.initial_payout_ratio is not None
-    # Excess Return starts from FY-end book value, so its roll-forward stays on the fiscal year-end clock
-    accretion_years, interim_dividends = compute_accretion_params(company, a, fy_clock=True)
+    vbs = resolve_valuation_balance_sheet(company)
+    use_interim_bv = bool(vbs["anchor"] == "interim" and float(vbs.get("equity_cr") or 0.0) > 0.0)
+    bv0_val = float(vbs["equity_cr"]) if use_interim_bv else float(company.historical_df["total_equity"].iloc[-1])
+    accretion_years, interim_dividends = compute_accretion_params(company, a, fy_clock=not use_interim_bv)
     return {
         "accretion_years": accretion_years, "interim_dividends": interim_dividends,
+        "vbs": vbs, "use_interim_bv": use_interim_bv,
         "rf": rf, "erp": erp, "beta": beta, "beta_source": beta_source, "unlevered_beta": unlevered,
         "beta_stack": stack, "ke": ke, "terminal_growth": g, "terminal_roe": roe_t, "terminal_roe_source": roe_t_src,
         "initial_roe": roe_0, "initial_roe_is_default": a.initial_roe is None,
         "initial_payout": float(a.initial_payout_ratio) if payout_0_set else None,
         "terminal_payout": payout_t, "forecast_years": int(a.forecast_years),
-        "bv0": float(company.historical_df["total_equity"].iloc[-1]),
+        "bv0": bv0_val,
         "shares_cr": float(resolve_share_base(company, a)["pre_tsm_shares_cr"]),
         "options": float(a.employee_option_value_cr),
         "current_price": float(company.current_price),
@@ -4557,16 +4580,15 @@ def _er_price_vector(inp: dict, ke: Any, g: Any, initial_roe: Any, terminal_roe:
         payout_k = payout_0 + (payout_t - payout_0) * w
         net_income = bv * roe_k
         excess = net_income - bv * ke_v
-        if stub is None:
-            fraction, timing = 1.0, float(t)
-        else:
-            fraction, timing = (stub if t == 1 else 1.0), compute_discount_timing(t, stub, mid)
+        eff_stub = 1.0 if stub is None else float(stub)
+        fraction = (float(stub) if (stub is not None and t == 1) else 1.0)
+        timing = compute_discount_timing(t, eff_stub, mid)
         pv_excess = pv_excess + excess * fraction * (1.0 + ke_v) ** (-timing)
         bv = bv + net_income * (1.0 - payout_k)
     spread = ke_v - g_v
     feasible = spread > 0
-    term_timing = float(n) if stub is None else (
-        compute_discount_timing(n, stub, True) if mid else stub + n - 1.0)
+    eff_stub_t = 1.0 if stub is None else float(stub)
+    term_timing = compute_discount_timing(n, eff_stub_t, mid)
     terminal_er = bv * (roe_t - ke_v) / np.where(feasible, spread, 1.0)
     equity = bv0 + pv_excess + terminal_er * (1.0 + ke_v) ** (-term_timing) - inp["options"]
     if inp["accretion_years"] > 0.0:
@@ -4974,15 +4996,30 @@ def compute_ddm_crosscheck(company: CompanyFinancials, assumptions: DCFAssumptio
     ke = float(result.wacc_breakdown["cost_of_equity"])
     g = float(assumptions.terminal_growth)
     d1 = float(result.expected_dps_next_12m)
-    value = d1 / (ke - g) if ke > g else _NAN
+    ddm_method = "gordon_ddm"
     if result.model_type == "excess_return":
         denominator, basis = float(result.projection_df["net_income"].iloc[0]), "net_income"
+        ddm_method = "two_stage_ddm"
+        if ke > g and shares > 0.0:
+            proj = result.projection_df
+            exp = proj.iloc[:-1]
+            pv_exp_div = float((exp["dividends"] * exp["cash_flow_fraction"] * exp["discount_factor"]).sum())
+            term_div = float(proj.loc["Terminal", "dividends"])
+            term_df = float(proj.loc["Terminal", "discount_factor"])
+            pv_term_div = (term_div / (ke - g)) * term_df
+            br = result.equity_bridge
+            eq_ddm = (pv_exp_div + pv_term_div - float(br.get("less_options", 0.0))) * float(br.get("accretion_factor", 1.0)) - float(br.get("interim_dividends_deducted", 0.0))
+            value = eq_ddm / shares
+        else:
+            value = _NAN
     else:
+        value = d1 / (ke - g) if ke > g else _NAN
         denominator, basis = float(compute_dividend_coverage(company, result.projection_df)["year1_fcff_cr"]), "fcff"
     ratio = dividends / denominator if denominator > 0.0 else _NAN
     flag = bool(np.isfinite(ratio) and ratio >= DDM_PAYOUT_FLAG) or (denominator <= 0.0)
     price = float(result.equity_bridge["intrinsic_price"])
     return {
+        "method": ddm_method,
         "ddm_value": float(value), "dps_latest": dividends / shares if shares > 0 else _NAN, "d1": d1, "ke": ke, "g": g,
         "latest_dividends_cr": dividends, "year1_cash_flow_cr": denominator, "payout_basis": basis,
         "payout_basis_label": DIVIDEND_COVERAGE_BASIS if basis == "fcff" else "FY Actual Dividends / Year-1 Net Income",
@@ -5167,9 +5204,30 @@ def compute_football_field(company: CompanyFinancials, assumptions: DCFAssumptio
     ddm = result.ddm_crosscheck
     if ddm and np.isfinite(ddm["ddm_value"]) and ddm["d1"] > 0:
         g = ddm["g"]
-        lo = ddm["d1"] / (ddm["ke"] + 0.01 - g)
-        hi = ddm["d1"] / (ddm["ke"] - 0.01 - g) if ddm["ke"] - 0.01 > g else _NAN
-        ff["ddm_value"] = _ff_entry(lo, hi, ddm["ddm_value"], "Gordon DDM, Ke \u00b1100 bp")
+        if ddm.get("method") == "two_stage_ddm":
+            proj, br = result.projection_df, result.equity_bridge
+            exp = proj.iloc[:-1]
+            shares_d = float(br["diluted_shares_cr"])
+            term_div = float(proj.loc["Terminal", "dividends"])
+            term_tim = float(proj.loc["Terminal", "discount_timing"])
+            opt_d = float(br.get("less_options", 0.0))
+            acc_y = float(br.get("accretion_years", 0.0))
+            idiv_d = float(br.get("interim_dividends_deducted", 0.0))
+
+            def _ddm2_at(ke_k: float) -> float:
+                if ke_k <= g or shares_d <= 0.0:
+                    return _NAN
+                pv_e = float((exp["dividends"] * exp["cash_flow_fraction"] * ((1.0 + ke_k) ** (-exp["discount_timing"]))).sum())
+                pv_t = (term_div / (ke_k - g)) * ((1.0 + ke_k) ** (-term_tim))
+                accf_k = ((1.0 + ke_k) ** acc_y) if acc_y > 0.0 else 1.0
+                return ((pv_e + pv_t - opt_d) * accf_k - idiv_d) / shares_d
+
+            lo, hi = _ddm2_at(ddm["ke"] + 0.01), _ddm2_at(ddm["ke"] - 0.01)
+            ff["ddm_value"] = _ff_entry(lo, hi, ddm["ddm_value"], "2-Stage DDM, Ke \u00b1100 bp")
+        else:
+            lo = ddm["d1"] / (ddm["ke"] + 0.01 - g)
+            hi = ddm["d1"] / (ddm["ke"] - 0.01 - g) if ddm["ke"] - 0.01 > g else _NAN
+            ff["ddm_value"] = _ff_entry(lo, hi, ddm["ddm_value"], "Gordon DDM, Ke \u00b1100 bp")
     sotp = result.sotp_summary
     if sotp and np.isfinite(sotp["sotp_price"]):
         ff["sotp_range"] = _ff_entry(sotp["price_low"], sotp["price_high"], sotp["sotp_price"],
@@ -5315,6 +5373,16 @@ def compute_dcf_confidence(result: DCFResult) -> tuple[str, list[str]]:
         charge(2, "pre-profit convergence route: value rests on a sector-benchmark margin")
     elif model == "normalized_fcff":
         charge(1, "cycle-normalised route: value rests on a through-cycle margin")
+    elif model == "excess_return":
+        charge(1, "excess-return equity model: sensitive to Ke, ROE fade, and book-value / subsidiary accounting")
+        est_nci = max(float(getattr(result.company, "estimated_minority_interest_cr", 0.0) or 0.0),
+                      float(result.company.historical_df["minority_interest"].iloc[-1])
+                      if "minority_interest" in result.company.historical_df.columns else 0.0)
+        if est_nci > 0.0:
+            charge(1, f"material subsidiary / NCI value (INR {est_nci:,.0f} Cr) is not separated into SOTP")
+        up_er = float(br.get("upside_pct", _NAN))
+        if math.isfinite(up_er) and abs(up_er) > 0.25:
+            charge(1, f"intrinsic value diverges {up_er:+.1%} from market price (> 25%)")
     if model != "excess_return":
         if float(result.company.historical_df["ebit"].iloc[-1]) <= 0.0:
             charge(2, "latest fiscal-year EBIT is not positive")
@@ -5587,7 +5655,7 @@ def _extended_governance_checks(result: DCFResult) -> list[dict]:
     else:
         s, d = "PASS", (f"{vbs.get('balance_sheet_basis') or 'FY Annual'} anchors the bridge; roll-forward clock "
                         f"{result.roll_forward_anchor_date} -> {result.valuation_date_used} = {result.roll_forward_years:.3f} y.")
-        if ttm_anchor_active(company, a):
+        if ttm_anchor_active(company, a) and result.model_type != "excess_return":
             s, d = "WARN", (d + f" The P&L runs on the TTM to {company.ttm_period_end} but no interim balance sheet was "
                             "ingested: cash and debt are stale versus the earnings anchor, so accretion from the fiscal "
                             "year-end can double-count the months already inside the TTM.")
@@ -6168,7 +6236,10 @@ def _attach_v2_outputs(result: DCFResult, include_simulations: bool) -> DCFResul
     # -- outputs --------------------------------------------------------------------------------- #
     result.valuation_date_used = _parse_valuation_date(a.valuation_date).isoformat()
     result.valuation_balance_sheet = resolve_valuation_balance_sheet(company)
-    roll = compute_roll_forward(company, a, fy_clock=result.model_type == "excess_return")
+    er_interim_bv = bool(result.model_type == "excess_return"
+                         and result.valuation_balance_sheet.get("anchor") == "interim"
+                         and float(result.valuation_balance_sheet.get("equity_cr") or 0.0) > 0.0)
+    roll = compute_roll_forward(company, a, fy_clock=(result.model_type == "excess_return" and not er_interim_bv))
     result.roll_forward_anchor_date, result.roll_forward_basis = roll["anchor_date"], str(roll["basis"])
     result.roll_forward_years, result.roll_forward_active = float(roll["years"]), bool(roll["active"])
     result.ttm_shock_auto_triggered, result.ttm_shock_bps = bool(a.ttm_shock_auto_triggered), float(a.ttm_shock_bps)
@@ -6349,7 +6420,7 @@ def _run_excess_return(company: CompanyFinancials, a: DCFAssumptions, reason: st
         "terminal_nopat": float(proj.loc["Terminal", "net_income"]),
         "terminal_fcff": term["terminal_excess_return_next_year"],
         "wacc_minus_g": term["ke_minus_g"], "gordon_feasible": True, "ebitda_terminal_year": _NAN,
-        "gordon_discount_timing": float(n), "exit_discount_timing": _NAN,
+        "gordon_discount_timing": float(proj.loc["Terminal", "discount_timing"]), "exit_discount_timing": _NAN,
         # Excess Return native keys
         "terminal_er": term["terminal_er"], "pv_terminal_er": term["pv_terminal_er"],
         "bv_end_n": term["bv_end_n"], "terminal_roe": roe_t,
@@ -6366,8 +6437,10 @@ def _run_excess_return(company: CompanyFinancials, a: DCFAssumptions, reason: st
         "tsm_dilution_shares_cr": float(val["diluted_shares_cr"]) - er_share_bridge["basic_shares_cr"],
         "fully_diluted_shares_cr": val["diluted_shares_cr"], "equity_value_cr": val["equity_value"],
         "share_bridge": er_share_bridge, "share_bridge_detail": er_share_detail,
-        "valuation_anchor": "fy_annual_book_value", "roll_forward_basis": "fy_end",
-        "balance_sheet_date": _fy_balance_sheet_labels(company)[0], "balance_sheet_basis": _fy_balance_sheet_labels(company)[1],
+        "valuation_anchor": "interim_book_value" if inp["use_interim_bv"] else "fy_annual_book_value",
+        "roll_forward_basis": "interim_bs_date" if inp["use_interim_bv"] else "fy_end",
+        "balance_sheet_date": (inp["vbs"]["balance_sheet_date"] if inp["use_interim_bv"] else _fy_balance_sheet_labels(company)[0]),
+        "balance_sheet_basis": (inp["vbs"]["balance_sheet_basis"] if inp["use_interim_bv"] else _fy_balance_sheet_labels(company)[1]),
         "esop_options_cr": inp["esop_options_cr"], "esop_strike_price": inp["esop_strike_price"],
         "diluted_shares_cr": val["diluted_shares_cr"],
         "intrinsic_price": val["intrinsic_price"], "current_price": inp["current_price"],

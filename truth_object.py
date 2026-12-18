@@ -459,21 +459,58 @@ def canonical_verification_badge(report: dict | None = None, truth_obj: "TruthOb
 
 def build_ic_methodology_notes(result: "DCFResult", route: SectorRoute | None = None, *,
                                sotp_result: dict | None = None) -> list[dict]:
-    """Concise structured investment-committee methodology notes (deterministic; numbers come from ``result``).
-
-    Three notes: (a) the sales-to-capital fade as a mathematical reinvestment bridge to the terminal ROIC cap,
-    (b) the 0 bps ESG WACC surcharge and why regulatory / sin-stock tail risk is priced elsewhere, and (c) the
-    non-operating investments haircut reminder when listed associates sit inside book investments.
-    """
+    """Concise structured investment-committee methodology notes (deterministic; numbers come from ``result``)."""
     a, br = result.assumptions, result.equity_bridge
+    lender = result.model_type == "excess_return" or (route is not None and getattr(route, "route_id", "") == "financial_services")
+    esg_bps = _num(getattr(a, "esg_exclusion_premium_bps", 0.0)) or 0.0
+    notes: list[dict] = []
+
+    if lender:
+        roe_t = _num((result.terminal_value_breakdown or {}).get("terminal_roe"))
+        if roe_t is None:
+            roe_t = _num((result.terminal_value_breakdown or {}).get("terminal_roic_used"))
+        roe_text = "n/a" if roe_t is None else f"{100.0 * roe_t:.1f}%"
+        ke_val = _num((result.wacc_breakdown or {}).get("cost_of_equity"))
+        ke_text = "n/a" if ke_val is None else f"{100.0 * ke_val:.2f}%"
+        g_val = _num(getattr(a, "terminal_growth", None))
+        g_text = "n/a" if g_val is None else f"{100.0 * g_val:.2f}%"
+        notes.append({
+            "id": "excess_return_residual_income",
+            "topic": "Excess Return (residual income) equity valuation",
+            "status": "ACTIVE",
+            "note": (f"Equity is valued directly as BV0 + PV(explicit excess returns) + PV(terminal excess return) "
+                     f"at Ke ({ke_text}) and terminal ROE ({roe_text}) fading to terminal growth ({g_text}); "
+                     "sales-to-capital fade, EV/EBITDA and corporate WACC are not used for lenders."),
+        })
+        notes.append({
+            "id": "esg_ke_surcharge",
+            "topic": "ESG / exclusion cost-of-equity surcharge",
+            "esg_surcharge_bps": esg_bps,
+            "note": (f"Cost-of-equity ESG surcharge is {esg_bps:.0f} bps; regulatory and credit-cycle tail risk "
+                     "is captured in scenario and Monte Carlo assumptions rather than stacked inside Ke."
+                     if abs(esg_bps) < 1e-9 else
+                     f"An ESG exclusion premium of {esg_bps:.0f} bps is added to cost of equity (Ke); verify "
+                     "scenario and Monte Carlo shocks do not duplicate the same risk."),
+        })
+        est_nci = max(
+            float(getattr(result.company, "estimated_minority_interest_cr", 0.0) or 0.0),
+            float(result.company.historical_df["minority_interest"].iloc[-1])
+            if hasattr(result.company, "historical_df") and "minority_interest" in result.company.historical_df.columns else 0.0,
+        )
+        notes.append({
+            "id": "bank_subsidiary_sotp_note",
+            "topic": "Subsidiary book carrying value & SOTP check",
+            "estimated_nci_cr": est_nci,
+            "note": ("Consolidated book equity carries listed subsidiaries at historical book cost; where material "
+                     f"subsidiaries or NCI exist (est. INR {est_nci:,.0f} Cr), pair with a Bank + Subsidiaries SOTP."),
+        })
+        return notes
+
     terminal = _num((result.terminal_value_breakdown or {}).get("terminal_roic_used"))
     cap_pct = 25.0
-    esg_bps = _num(getattr(a, "esg_exclusion_premium_bps", 0.0)) or 0.0
     non_op = _num(br.get("plus_non_operating_investments")) or 0.0
     haircut = _num(getattr(a, "non_op_investments_haircut_pct", 0.0)) or 0.0
     fade = bool(getattr(a, "fade_s2c_to_terminal", False))
-    notes: list[dict] = []
-
     terminal_text = "n/a" if terminal is None else f"{100.0 * terminal:.1f}%"
     notes.append({
         "id": "s2c_fade_reinvestment_bridge",
@@ -783,34 +820,36 @@ def compute_triangulation(result: DCFResult, sotp_result: dict | None = None,
         out.update({"triggered": breached, "max_gap_pct": gap, "benchmark_name": "Peer comps band",
                     "benchmark_price": band_info["point"]})
         span = f"INR {band['low']:,.2f} to INR {band['high']:,.2f} ({band['basis']})"
+        val_lbl = "Excess Return" if result.model_type == "excess_return" else "DCF"
         if band_info["dcf_position"] == "within":
-            out["message"] = f"DCF (INR {dcf:,.2f}) sits inside the peer comps band {span}."
+            out["message"] = f"{val_lbl} (INR {dcf:,.2f}) sits inside the peer comps band {span}."
         elif breached:
-            out["message"] = (f"DCF (INR {dcf:,.2f}) is {gap:.1f}% {band_info['dcf_position']} the peer comps band "
+            out["message"] = (f"{val_lbl} (INR {dcf:,.2f}) is {gap:.1f}% {band_info['dcf_position']} the peer comps band "
                               f"{span}. Offsetting assumptions may be hiding behind the headline price; test the "
                               "drivers one at a time.")
         else:
-            out["message"] = (f"DCF (INR {dcf:,.2f}) is {gap:.1f}% {band_info['dcf_position']} the peer comps band "
+            out["message"] = (f"{val_lbl} (INR {dcf:,.2f}) is {gap:.1f}% {band_info['dcf_position']} the peer comps band "
                               f"{span}, inside the {TRIANGULATION_GAP_LIMIT_PCT:.0f}% review limit.")
         return out
     # A non-positive benchmark has no percentage gap and always ranks as the widest divergence
     worst = max(comparisons, key=lambda c: math.inf if c["gap_pct"] is None else c["gap_pct"])
     out.update({"triggered": worst["breached"], "max_gap_pct": worst["gap_pct"],
                 "benchmark_name": worst["benchmark_name"], "benchmark_price": worst["benchmark_price"]})
+    val_lbl = "Excess Return" if result.model_type == "excess_return" else "DCF"
     if not worst["breached"]:
-        out["message"] = (f"DCF is within {TRIANGULATION_GAP_LIMIT_PCT:.0f}% of every supplied benchmark "
+        out["message"] = (f"{val_lbl} is within {TRIANGULATION_GAP_LIMIT_PCT:.0f}% of every supplied benchmark "
                           f"(widest gap {worst['gap_pct']:.1f}%).")
     elif worst["gap_pct"] is None:
         out["message"] = (f"{worst['benchmark_name']} is not positive (INR {worst['benchmark_price']:,.2f}) "
-                          f"while DCF shows INR {dcf:,.2f}. Reconcile before relying on either figure.")
+                          f"while {val_lbl} shows INR {dcf:,.2f}. Reconcile before relying on either figure.")
     else:
         side = "above" if dcf > worst["benchmark_price"] else "below"
-        out["message"] = (f"DCF (INR {dcf:,.2f}) is {worst['gap_pct']:.1f}% {side} the "
+        out["message"] = (f"{val_lbl} (INR {dcf:,.2f}) is {worst['gap_pct']:.1f}% {side} the "
                           f"{worst['benchmark_name']} (INR {worst['benchmark_price']:,.2f}). Offsetting "
                           "assumptions may be hiding behind the headline price; test the drivers one at a time.")
     if band_info is not None:
         out["message"] += (f" Peer comps band INR {band['low']:,.2f} to INR {band['high']:,.2f} ({band['basis']}): "
-                           f"DCF is {band_info['dcf_position']} it.")
+                           f"{val_lbl} is {band_info['dcf_position']} it.")
     return out
 
 
@@ -980,6 +1019,7 @@ def _valuation_section(result: DCFResult) -> dict[str, Any]:
         "terminal_roic": tv.get("terminal_roic_used"),
         "dcf_confidence": result.dcf_confidence,
         "reverse_dcf_implied_growth": (result.reverse_dcf or {}).get("implied_rev_growth"),
+        "reverse_dcf_implied_terminal_roe": (result.reverse_dcf or {}).get("implied_terminal_roe"),
         "football_field_ranges": result.football_field_ranges,
         "ttm_shock_auto_triggered": bool(result.ttm_shock_auto_triggered),
         "ttm_shock_bps": result.ttm_shock_bps,

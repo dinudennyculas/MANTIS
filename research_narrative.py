@@ -887,8 +887,14 @@ _CLAIM_SPECS: tuple[tuple[str, str, str, float], ...] = (
 
 def _deterministic_claims(truth_obj: TruthObject, data: dict) -> list[dict]:
     valid_keys = truth_obj.valid_metric_keys()
+    val_d = data.get("valuation") if isinstance(data.get("valuation"), dict) else {}
+    rt_d = data.get("route") if isinstance(data.get("route"), dict) else {}
+    is_lender = (val_d.get("model_type") == "excess_return"
+                 or str(rt_d.get("route_id", "")) == "financial_services")
     candidates: list[dict] = []
     for section, dot_key, template, scale in _CLAIM_SPECS:
+        if is_lender and dot_key == "valuation.wacc":
+            continue
         if dot_key not in valid_keys:
             continue
         node: Any = data

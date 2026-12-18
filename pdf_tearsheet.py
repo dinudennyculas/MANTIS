@@ -626,7 +626,7 @@ def _masthead(ctx: _Ctx, st: dict[str, ParagraphStyle], width: float) -> Table:
     route_part = f"Route: {_txt(ctx.route_label)}  |  " if ctx.route_label else ""
     left = [Paragraph("MANTIS | IC VALUATION TEAR SHEET", st["title"]),
             Spacer(1, 1.5),
-            Paragraph(f"<b>{_txt(co.company_name)}</b>  |  {_txt(co.ticker)}  |  {_txt(co.sector)}", st["sub"]),
+            Paragraph(f"<b>{_txt(co.company_name)}</b>  |  {_txt(co.ticker)}  |  {_txt(co.industry_key or co.sector)}", st["sub"]),
             Paragraph(f"Valuation as-of: <b>{_txt(_dmy(ctx.valuation_date))}</b>  |  "
                       f"Macro data as-of: <b>{_txt(_dmy(ctx.macro_date))}</b> ({age} d)", st["sub"]),
             Paragraph(f"{route_part}Model: {_txt(model)}  |  Timing: {_txt(timing)}", st["sub"]),
@@ -1274,7 +1274,9 @@ def _render(ctx: _Ctx, k: float) -> tuple[bytes, int]:
         story += [_notice_box(notes, st, width), Spacer(1, 4 * k)]
     else:
         story += [Spacer(1, 2 * k)]
-    route_note = (f"Route: {ctx.route_label}. " if ctx.route_label else "") + f"Routing: {res.routing_reason}"
+    _rr = str(res.routing_reason or "")
+    _rr = _rr.replace("sector/industry 'Banking/NBFC / Banking/NBFC'", "sector/industry 'Banking/NBFC'")
+    route_note = (f"Route: {ctx.route_label}. " if ctx.route_label else "") + f"Routing: {_rr}"
     story += [
         two_col, Spacer(1, 6 * k),
         _section("SCENARIO ANALYSIS: BEAR / BASE / BULL / REGULATORY-MACRO SHOCK + PROBABILITY-WEIGHTED VALUE", width, st),
