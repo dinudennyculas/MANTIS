@@ -1252,7 +1252,8 @@ def _page_cover(m: _Model, st: dict[str, ParagraphStyle], figs: dict[str, bytes 
     items.append(_two_columns(left, _key_data_table(m, st, rw), lw, rw, 18.0))
     if cover_key and figs.get(cover_key):
         title = ("Revenue and EBIT margin, actual and forecast." if cover_key == "seam"
-                 else "Enterprise value to equity value.")
+                 else ("Book equity to equity value (Excess Return bridge)." if m.lender
+                       else "Enterprise value to equity value."))
         items += _figure(m, figs[cover_key], title, st, FRAME_W, 225)
     items += [Spacer(1, 7), _banner(m, st, FRAME_W)]
     return items

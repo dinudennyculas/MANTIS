@@ -656,7 +656,7 @@ def render_capital_allocation_png(truth_obj: TruthObject, *, dpi: int = 220) -> 
         cv.fit(0.245, 2.62, subtitle, 6.5, 7.2, color=MUTED)
 
         x0, bar_w, y_bar, bar_h = 0.245, 6.5, 1.98, 0.38
-        if total > 0:
+        if not lender_alloc and total > 0:
             cursor = x0
             for key, value in shares:
                 seg_w = bar_w * value / total
@@ -670,9 +670,10 @@ def render_capital_allocation_png(truth_obj: TruthObject, *, dpi: int = 220) -> 
                            fontweight="bold", ha="center")
                 cursor += seg_w
         else:
+            _unavail = ("Cash-flow allocation not applicable to lenders" if lender_alloc
+                        else "Capital allocation unavailable")
             ax.add_patch(Rectangle((x0, y_bar), bar_w, bar_h, facecolor=CARD, edgecolor=HAIRLINE, linewidth=0.8))
-            cv.put(x0 + bar_w / 2, y_bar + bar_h / 2, "Capital allocation unavailable", 7.6, color=MUTED,
-                   ha="center")
+            cv.put(x0 + bar_w / 2, y_bar + bar_h / 2, _unavail, 7.6, color=MUTED, ha="center")
 
         col_w = bar_w / 4
         for i, (key, value) in enumerate(shares):
@@ -690,24 +691,32 @@ def render_capital_allocation_png(truth_obj: TruthObject, *, dpi: int = 220) -> 
 
         cv.line(x0, 1.26, x0 + bar_w, 1.26, HAIRLINE)
 
-        flagged = bool(forensics.get("low_cash_conversion_flag"))
-        callouts = (
-            ("CFO / EBITDA", forensics.get("cfo_to_ebitda_5y"), forensics.get("cfo_to_ebitda_years"), INK),
-            ("CFO / PAT", forensics.get("cfo_to_pat_5y"), forensics.get("cfo_to_pat_years"),
-             CRIMSON if flagged else INK),
-        )
-        card_w, card_gap = 3.2, 0.1
-        for i, (label, value, matched, color) in enumerate(callouts):
-            cx = x0 + i * (card_w + card_gap)
-            ax.add_patch(FancyBboxPatch((cx, 0.50), card_w, 0.60, boxstyle="round,pad=0,rounding_size=0.05",
+        if lender_alloc:
+            ax.add_patch(FancyBboxPatch((x0, 0.50), bar_w, 0.60, boxstyle="round,pad=0,rounding_size=0.05",
                                         facecolor=CARD, edgecolor=HAIRLINE, linewidth=0.7))
-            cv.fit(cx + 0.15, 0.93, label, 1.6, 6.4, color=MUTED)
-            val_w = cv.fit(cx + 0.15, 0.69, _fmt_multiple(value), 1.5, 15, color=color, fontweight="bold")
-            count = len(matched) if matched else 0
-            sub = f"cumulative, {count} years" if count else "not enough years"
-            if label == "CFO / PAT" and flagged:
-                sub = "below 0.70x floor"
-            cv.fit(cx + 0.15 + val_w + 0.15, 0.69, sub, card_w - 0.45 - val_w, 6.4, color=MUTED)
+            cv.fit(x0 + 0.15, 0.80,
+                   "CFO / EBITDA and CFO / PAT are not applicable to bank / NBFC balance sheets; "
+                   "evaluate ROE, NIM, GNPA / NNPA, and Tier-1 CAR instead.",
+                   bar_w - 0.30, 6.9, color=MUTED)
+        else:
+            flagged = bool(forensics.get("low_cash_conversion_flag"))
+            callouts = (
+                ("CFO / EBITDA", forensics.get("cfo_to_ebitda_5y"), forensics.get("cfo_to_ebitda_years"), INK),
+                ("CFO / PAT", forensics.get("cfo_to_pat_5y"), forensics.get("cfo_to_pat_years"),
+                 CRIMSON if flagged else INK),
+            )
+            card_w, card_gap = 3.2, 0.1
+            for i, (label, value, matched, color) in enumerate(callouts):
+                cx = x0 + i * (card_w + card_gap)
+                ax.add_patch(FancyBboxPatch((cx, 0.50), card_w, 0.60, boxstyle="round,pad=0,rounding_size=0.05",
+                                            facecolor=CARD, edgecolor=HAIRLINE, linewidth=0.7))
+                cv.fit(cx + 0.15, 0.93, label, 1.6, 6.4, color=MUTED)
+                val_w = cv.fit(cx + 0.15, 0.69, _fmt_multiple(value), 1.5, 15, color=color, fontweight="bold")
+                count = len(matched) if matched else 0
+                sub = f"cumulative, {count} years" if count else "not enough years"
+                if label == "CFO / PAT" and flagged:
+                    sub = "below 0.70x floor"
+                cv.fit(cx + 0.15 + val_w + 0.15, 0.69, sub, card_w - 0.45 - val_w, 6.4, color=MUTED)
 
         note = _txt(forensics.get("applicability_note"))
         if note:
